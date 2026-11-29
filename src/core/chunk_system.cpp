@@ -415,12 +415,13 @@ void ChunkSystem::loadCoarseCell(const LodCell &cell)
   Heightmap heightmap = generator.getCoarseHeightmap(cell.x, cell.z, step);
   std::vector<Tree> trees = generator.getCoarseTrees(cell.x, cell.z, step);
   std::vector<int> chunkYs = generator.getRenderChunksYs(heightmap, trees, step);
+  const Heightmap *smoothHeights = cell.level <= LOD_SMOOTH_NORMAL_MAX_LEVEL ? &heightmap : nullptr;
 
   for (int y : chunkYs)
   {
     Chunk chunk = generator.generateChunk(cell.x, y, cell.z, heightmap, step);
     placeTrees(chunk, trees, step);
-    uploadMesh({cell.x, y, cell.z, cell.level}, chunkMeshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y)));
+    uploadMesh({cell.x, y, cell.z, cell.level}, chunkMeshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y), smoothHeights));
   }
 
   coarseChunkYs.insert_or_assign(cell, std::move(chunkYs));

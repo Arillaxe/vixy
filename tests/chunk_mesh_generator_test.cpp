@@ -1,6 +1,7 @@
 #include <doctest.h>
 #include <core/chunk_mesh_generator.hpp>
 #include <world_fixture.hpp>
+#include <core/chunk_generator.hpp>
 
 namespace
 {
@@ -174,7 +175,7 @@ TEST_CASE("faces use the block's top, bottom and side textures")
     else if (quad.face == FACE_NEG_Y)
       CHECK(quad.textureId == textures.bottom);
     else
-      CHECK(quad.textureId == textures.side);
+      CHECK(quad.textureId == ChunkVertex::packTexture(textures.side, textures.sideBelow + 1));
   }
 }
 
@@ -500,4 +501,148 @@ TEST_CASE("leaves in a neighbour chunk do not cull border faces")
   std::vector<Quad> quads = getQuads(generator.getChunkMesh(chunk));
 
   CHECK(faceArea(quads, FACE_POS_X) == CHUNK_SIZE * CHUNK_SIZE - 1);
+}
+
+namespace
+{
+Heightmap flatHeightmap(int height)
+{
+  Heightmap heightmap;
+  heightmap.heights.fill(height);
+  return heightmap;
+}
+
+Chunk &fillFromHeightmap(World &world, const Heightmap &heightmap)
+{
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+
+  for (int x = 0; x < CHUNK_SIZE; x++)
+    for (int z = 0; z < CHUNK_SIZE; z++)
+      for (int y = 0; y <= heightmap.at(x, z) && y < CHUNK_SIZE; y++)
+        chunk.getVoxel(x, y, z).type = y == heightmap.at(x, z) ? BLOCK_GRASS : BLOCK_STONE;
+
+  return chunk;
+}
+
+ChunkBorders sealedBorders()
+{
+  ChunkBorders borders{};
+  borders.faces[FACE_NEG_Y].fill(0xffff);
+  return borders;
+}
+
+size_t countSmoothVertices(const ChunkMesh &mesh)
+{
+  return static_cast<size_t>(std::count_if(mesh.vertices.begin(), mesh.vertices.end(), [](const ChunkVertex &vertex)
+                                           { return (vertex.data & ChunkVertex::SMOOTH_NORMAL_BIT) != 0; }));
+}
+}
+
+TEST_CASE("a zero normal component round-trips exactly")
+{
+  const uint32_t packed = ChunkVertex::packNormal({0.0f, 1.0f, 0.0f});
+  CHECK(((packed >> ChunkVertex::NORMAL_X_SHIFT) & ChunkVertex::NORMAL_MASK) * 2 == ChunkVertex::NORMAL_MAX);
+  CHECK(((packed >> ChunkVertex::NORMAL_Z_SHIFT) & ChunkVertex::NORMAL_MASK) * 2 == ChunkVertex::NORMAL_MAX);
+}
+
+TEST_CASE("terrain gradient and smooth normal follow the heightmap slope")
+{
+  Heightmap heightmap;
+
+  for (int x = -1; x <= CHUNK_SIZE; x++)
+    for (int z = -1; z <= CHUNK_SIZE; z++)
+      heightmap.at(x, z) = 4 + x;
+
+  CHECK(terrainGradient(heightmap, 5, 5) == glm::ivec2(2, 0));
+
+  const glm::vec3 normal = smoothTerrainNormal(heightmap, 5, 5);
+  CHECK(normal.x < 0.0f);
+  CHECK(normal.y > 0.0f);
+  CHECK(normal.z == doctest::Approx(0.0f));
+  CHECK(glm::length(normal) == doctest::Approx(1.0f));
+
+  CHECK(terrainGradient(flatHeightmap(3), 5, 5) == glm::ivec2(0));
+}
+
+TEST_CASE("flat terrain with smooth heights still merges and has no smooth normals")
+{
+  World world(0);
+  const Heightmap heightmap = flatHeightmap(5);
+  Chunk &chunk = fillFromHeightmap(world, heightmap);
+  ChunkMeshGenerator generator(world);
+
+  ChunkMesh plain = generator.getChunkMesh(chunk, sealedBorders());
+  ChunkMesh smooth = generator.getChunkMesh(chunk, sealedBorders(), &heightmap);
+
+  CHECK(countSmoothVertices(smooth) == 0);
+  CHECK(smooth.vertices.size() == plain.vertices.size());
+}
+
+TEST_CASE("sloped terrain gets per-vertex smooth normals on exposed faces only")
+{
+  World world(0);
+  Heightmap heightmap;
+
+  for (int x = -1; x <= CHUNK_SIZE; x++)
+    for (int z = -1; z <= CHUNK_SIZE; z++)
+      heightmap.at(x, z) = 2 + x / 4;
+
+  Chunk &chunk = fillFromHeightmap(world, heightmap);
+  ChunkMeshGenerator generator(world);
+  ChunkMesh mesh = generator.getChunkMesh(chunk, sealedBorders(), &heightmap);
+
+  REQUIRE(countSmoothVertices(mesh) > 0);
+
+  for (const ChunkVertex &vertex : mesh.vertices)
+  {
+    if ((vertex.data & ChunkVertex::SMOOTH_NORMAL_BIT) == 0)
+      continue;
+
+    const DecodedVertex decoded = decode(vertex);
+    CAPTURE(decoded.position);
+    CHECK(decoded.face != FACE_NEG_Y);
+    CHECK(decoded.face != FACE_POS_X);
+
+    const uint32_t nx = (vertex.data >> ChunkVertex::NORMAL_X_SHIFT) & ChunkVertex::NORMAL_MASK;
+    const uint32_t nz = (vertex.data >> ChunkVertex::NORMAL_Z_SHIFT) & ChunkVertex::NORMAL_MASK;
+    const glm::vec3 expected = smoothTerrainNormal(heightmap, decoded.position.x, decoded.position.z);
+    CHECK(nx / static_cast<float>(ChunkVertex::NORMAL_MAX) * 2.0f - 1.0f == doctest::Approx(expected.x).epsilon(0.05));
+    CHECK(nz / static_cast<float>(ChunkVertex::NORMAL_MAX) * 2.0f - 1.0f == doctest::Approx(expected.z).epsilon(0.05));
+  }
+}
+
+TEST_CASE("smooth faces cover the same area as the greedy mesh without duplicates")
+{
+  World world(0);
+  Heightmap heightmap;
+
+  for (int x = -1; x <= CHUNK_SIZE; x++)
+    for (int z = -1; z <= CHUNK_SIZE; z++)
+      heightmap.at(x, z) = 2 + (x + z) / 5;
+
+  Chunk &chunk = fillFromHeightmap(world, heightmap);
+  ChunkMeshGenerator generator(world);
+
+  std::vector<Quad> plain = getQuads(generator.getChunkMesh(chunk, sealedBorders()));
+  std::vector<Quad> smooth = getQuads(generator.getChunkMesh(chunk, sealedBorders(), &heightmap));
+
+  CHECK(smooth.size() > plain.size());
+
+  for (uint32_t face = 0; face < 6; face++)
+  {
+    CAPTURE(face);
+    CHECK(faceArea(smooth, face) == faceArea(plain, face));
+  }
+}
+
+TEST_CASE("only side faces with a different sideBelow texture carry a band texture")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  chunk.getVoxel(1, 1, 1).type = BLOCK_DIRT;
+  chunk.getVoxel(5, 5, 5).type = BLOCK_STONE;
+  ChunkMeshGenerator generator(world);
+
+  for (const Quad &quad : getQuads(generator.getChunkMesh(chunk)))
+    CHECK((quad.textureId >> ChunkVertex::BAND_TEXTURE_SHIFT) == 0);
 }
