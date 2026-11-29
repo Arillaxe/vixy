@@ -6,6 +6,9 @@ struct ChunkCullData {
     uint firstIndex;
     int vertexOffset;
     uint faceIndexCounts[FACE_COUNT];
+    float minY;
+    float maxY;
+    float2 padding;
 };
 
 struct DrawCommand {
@@ -69,8 +72,10 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
     float3 aabbMin = chunk.originScale.xyz;
     float3 aabbMax = aabbMin + push.chunkSize * chunk.originScale.w;
+    float3 boundsMin = float3(aabbMin.x, chunk.minY, aabbMin.z);
+    float3 boundsMax = float3(aabbMax.x, chunk.maxY, aabbMax.z);
 
-    if (!isVisible(aabbMin, aabbMax))
+    if (!isVisible(boundsMin, boundsMax))
         return;
 
     uint runFirst[MAX_DRAWS_PER_CHUNK];

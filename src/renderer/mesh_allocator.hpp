@@ -20,6 +20,8 @@ struct MeshAllocation
   uint32_t indexOffset;
   uint32_t indexCount;
   std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
+  float minY;
+  float maxY;
 };
 
 // Messages from the chunk thread to the renderer. Loads and unloads share one

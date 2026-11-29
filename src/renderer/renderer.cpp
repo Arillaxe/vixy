@@ -249,12 +249,16 @@ void Renderer::applyMeshMessages()
 			assert(allocation.indexOffset % sizeof(uint32_t) == 0);
 
 			float scale = static_cast<float>(VOXEL_SIZE * (1 << key.w));
+			glm::vec3 origin = glm::vec3(key) * (CHUNK_SIZE * scale);
+			bool hasRange = allocation.maxY > allocation.minY;
 
 			dirtySlots[slot] = ChunkCullData{
-					.originScale = glm::vec4(glm::vec3(key) * (CHUNK_SIZE * scale), scale),
+					.originScale = glm::vec4(origin, scale),
 					.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
 					.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
 					.faceIndexCounts = allocation.faceIndexCounts,
+					.minY = hasRange ? allocation.minY : origin.y,
+					.maxY = hasRange ? allocation.maxY : origin.y + CHUNK_SIZE * scale,
 			};
 		}
 

@@ -47,6 +47,7 @@ constexpr float FOG_START = FOG_END * 0.4f;
 constexpr float DETAIL_FADE_START = lodSplitDistance(2) * CHUNK_SIZE * VOXEL_SIZE;
 constexpr float DETAIL_FADE_END = lodSplitDistance(3) * CHUNK_SIZE * VOXEL_SIZE;
 constexpr int LOD_SMOOTH_NORMAL_MAX_LEVEL = 2;
+constexpr int LOD_HEIGHTFIELD_MIN_LEVEL = 3;
 
 static_assert(lodSplitDistance(1) == LOD0_RADIUS);
 

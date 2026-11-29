@@ -49,7 +49,6 @@ namespace
 
   constexpr int DIRT_DEPTH = 3;
   constexpr int STEEP_DROP = 2;
-  constexpr int ROCK_LINE = 130;
 
   constexpr int TREE_CELL_SIZE = 7;
   constexpr int TREE_CELL_MARGIN = 1;
@@ -401,7 +400,7 @@ double ChunkGenerator::baseHeight(int x, int z)
          ridges * mountainMask * RIDGE_AMPLITUDE;
 }
 
-int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &gradient)
+double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient)
 {
   double slope = std::sqrt(gradient.x * gradient.x + gradient.z * gradient.z);
   double height = base;
@@ -453,7 +452,22 @@ int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &grad
 
   height += detail * DETAIL_AMPLITUDE / (1.0 + slope * slope * DETAIL_SLOPE_DAMPING);
 
-  return std::clamp(static_cast<int>(std::floor(height)), 1, MAX_WORLD_HEIGHT - 2);
+  return height;
+}
+
+int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &gradient)
+{
+  return std::clamp(static_cast<int>(std::floor(surfaceHeight(x, z, base, gradient))), 1, MAX_WORLD_HEIGHT - 2);
+}
+
+double ChunkGenerator::forestCover(int x, int z)
+{
+  const double forest = perlin.normalizedOctave2D(
+      x * FOREST_FREQUENCY + FOREST_OFFSET,
+      z * FOREST_FREQUENCY + FOREST_OFFSET,
+      2);
+
+  return smoothstep(FOREST_EDGE_LOW, FOREST_EDGE_HIGH, forest);
 }
 
 ChunkGenerator::Gradient ChunkGenerator::latticeGradient(int latticeX, int latticeZ)
@@ -618,6 +632,52 @@ Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step)
   return heightmap;
 }
 
+CoarseSurface ChunkGenerator::getCoarseSurface(int cellX, int cellZ, int step)
+{
+  assert(step >= 2);
+
+  constexpr int BASE_MARGIN = SURFACE_MARGIN + 1;
+  constexpr int BASE_SIZE = SURFACE_SIZE + 2;
+
+  const int originX = cellX * CHUNK_SIZE * step;
+  const int originZ = cellZ * CHUNK_SIZE * step;
+
+  std::array<double, BASE_SIZE * BASE_SIZE> baseGrid;
+
+  auto baseAt = [&baseGrid](int cornerX, int cornerZ) -> double &
+  {
+    return baseGrid[(cornerX + BASE_MARGIN) * BASE_SIZE + (cornerZ + BASE_MARGIN)];
+  };
+
+  for (int cornerX = -BASE_MARGIN; cornerX <= CHUNK_SIZE + BASE_MARGIN; ++cornerX)
+  {
+    for (int cornerZ = -BASE_MARGIN; cornerZ <= CHUNK_SIZE + BASE_MARGIN; ++cornerZ)
+      baseAt(cornerX, cornerZ) = baseHeight(originX + cornerX * step, originZ + cornerZ * step);
+  }
+
+  CoarseSurface surface;
+
+  for (int cornerX = -SURFACE_MARGIN; cornerX <= CHUNK_SIZE + SURFACE_MARGIN; ++cornerX)
+  {
+    for (int cornerZ = -SURFACE_MARGIN; cornerZ <= CHUNK_SIZE + SURFACE_MARGIN; ++cornerZ)
+    {
+      const int x = originX + cornerX * step;
+      const int z = originZ + cornerZ * step;
+      Gradient gradient{
+          (baseAt(cornerX + 1, cornerZ) - baseAt(cornerX - 1, cornerZ)) / (2.0 * step),
+          (baseAt(cornerX, cornerZ + 1) - baseAt(cornerX, cornerZ - 1)) / (2.0 * step),
+      };
+
+      const double height = surfaceHeight(x, z, baseAt(cornerX, cornerZ), gradient);
+
+      surface.height(cornerX, cornerZ) = static_cast<float>(std::clamp(height, 1.0, MAX_WORLD_HEIGHT - 2.0));
+      surface.forestCover(cornerX, cornerZ) = static_cast<float>(forestCover(x, z));
+    }
+  }
+
+  return surface;
+}
+
 std::array<int, 5> ChunkGenerator::getSiteHeights(int x, int z)
 {
   const int firstLatticeX = floorDiv(x - 1, GRADIENT_SPACING);
@@ -658,12 +718,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ)
   const int x = cellX * TREE_CELL_SIZE + TREE_CELL_MARGIN + static_cast<int>(((placement >> 16) & 0xffu) % TREE_JITTER);
   const int z = cellZ * TREE_CELL_SIZE + TREE_CELL_MARGIN + static_cast<int>((placement >> 24) % TREE_JITTER);
 
-  const double forest = perlin.normalizedOctave2D(
-      x * FOREST_FREQUENCY + FOREST_OFFSET,
-      z * FOREST_FREQUENCY + FOREST_OFFSET,
-      2);
-  const double density = TREE_MIN_DENSITY +
-                         (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * smoothstep(FOREST_EDGE_LOW, FOREST_EDGE_HIGH, forest);
+  const double density = TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(x, z);
 
   if ((placement & 0xffffu) / 65536.0 >= density)
     return std::nullopt;
