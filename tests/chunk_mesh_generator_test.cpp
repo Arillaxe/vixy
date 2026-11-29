@@ -7,7 +7,6 @@ namespace
 struct DecodedVertex
 {
   glm::ivec3 position;
-  glm::ivec2 uv;
   uint32_t face;
   uint32_t textureId;
 };
@@ -17,8 +16,7 @@ DecodedVertex decode(const ChunkVertex &vertex)
   const uint32_t d = vertex.data;
   return {
       {static_cast<int>(d & 31u), static_cast<int>((d >> 5) & 31u), static_cast<int>((d >> 10) & 31u)},
-      {static_cast<int>((d >> 15) & 31u), static_cast<int>((d >> 20) & 31u)},
-      (d >> 25) & 7u,
+      (d >> 15) & 7u,
       vertex.textureId,
   };
 }

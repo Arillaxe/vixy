@@ -197,50 +197,19 @@ void ChunkMeshGenerator::emitQuad(
 
   uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
 
-  glm::ivec2 uv0;
-  glm::ivec2 uv1;
-  glm::ivec2 uv2;
-  glm::ivec2 uv3;
-  if (axis == Axis::Y)
-  {
-    uv0 = {0, 0};
-    uv1 = {width, 0};
-    uv2 = {0, height};
-    uv3 = {width, height};
-  }
-  else if (axis == Axis::X)
-  {
-    const int uMinZ = positive ? height : 0;
-    const int uMaxZ = positive ? 0 : height;
-    uv0 = {uMinZ, width};
-    uv1 = {uMaxZ, width};
-    uv2 = {uMinZ, 0};
-    uv3 = {uMaxZ, 0};
-  }
-  else
-  {
-    const int uMinX = positive ? 0 : width;
-    const int uMaxX = positive ? width : 0;
-    uv0 = {uMinX, height};
-    uv1 = {uMinX, 0};
-    uv2 = {uMaxX, height};
-    uv3 = {uMaxX, 0};
-  }
-
-  auto pushVertex = [&](const glm::ivec3 &p, const glm::ivec2 &uv)
+  auto pushVertex = [&](const glm::ivec3 &p)
   {
     assert(glm::all(glm::greaterThanEqual(p, glm::ivec3(0))) && glm::all(glm::lessThanEqual(p, glm::ivec3(CHUNK_SIZE))));
-    assert(glm::all(glm::greaterThanEqual(uv, glm::ivec2(0))) && glm::all(glm::lessThanEqual(uv, glm::ivec2(CHUNK_SIZE))));
     vertices.push_back({
-        ChunkVertex::pack(p.x, p.y, p.z, uv.x, uv.y, face),
+        ChunkVertex::pack(p.x, p.y, p.z, face),
         textureId,
     });
   };
 
-  pushVertex(v0, uv0);
-  pushVertex(v1, uv1);
-  pushVertex(v2, uv2);
-  pushVertex(v3, uv3);
+  pushVertex(v0);
+  pushVertex(v1);
+  pushVertex(v2);
+  pushVertex(v3);
 
   if (positive)
   {

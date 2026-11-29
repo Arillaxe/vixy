@@ -165,7 +165,8 @@ void GpuResource::transitionImageLayout(
     vk::AccessFlags2 dstAccessMask,
     vk::PipelineStageFlags2 srcStageMask,
     vk::PipelineStageFlags2 dstStageMask,
-    vk::ImageAspectFlags imageAspectFlags)
+    vk::ImageAspectFlags imageAspectFlags,
+    uint32_t mipLevels)
 {
   vk::ImageMemoryBarrier2 barrier = {
       .srcStageMask = srcStageMask,
@@ -180,7 +181,7 @@ void GpuResource::transitionImageLayout(
       .subresourceRange = {
           .aspectMask = imageAspectFlags,
           .baseMipLevel = 0,
-          .levelCount = 1,
+          .levelCount = mipLevels,
           .baseArrayLayer = 0,
           .layerCount = 1,
       },
@@ -195,8 +196,36 @@ void GpuResource::transitionImageLayout(
   commandBuffer.pipelineBarrier2(dependencyInfo);
 }
 
-void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, int width, int height)
+void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, const std::vector<vk::Extent2D> &mipExtents)
 {
+  const uint32_t mipLevels = static_cast<uint32_t>(mipExtents.size());
+  std::vector<vk::BufferImageCopy> regions;
+  vk::DeviceSize offset = 0;
+
+  for (uint32_t level = 0; level < mipLevels; ++level)
+  {
+    const vk::Extent2D &extent = mipExtents[level];
+
+    regions.push_back(vk::BufferImageCopy{
+        .bufferOffset = offset,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+
+        .imageSubresource = {
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .mipLevel = level,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        },
+
+        .imageOffset = {0, 0, 0},
+
+        .imageExtent = {extent.width, extent.height, 1},
+    });
+
+    offset += static_cast<vk::DeviceSize>(extent.width) * extent.height * 4;
+  }
+
   auto record = [&](vk::raii::CommandBuffer &commandBuffer)
   {
     transitionImageLayout(
@@ -208,30 +237,14 @@ void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &
         vk::AccessFlagBits2::eTransferWrite,
         vk::PipelineStageFlagBits2::eTopOfPipe,
         vk::PipelineStageFlagBits2::eTransfer,
-        vk::ImageAspectFlagBits::eColor);
-
-    vk::BufferImageCopy region{
-        .bufferOffset = 0,
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
-
-        .imageSubresource = {
-            .aspectMask = vk::ImageAspectFlagBits::eColor,
-            .mipLevel = 0,
-            .baseArrayLayer = 0,
-            .layerCount = 1,
-        },
-
-        .imageOffset = {0, 0, 0},
-
-        .imageExtent = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1},
-    };
+        vk::ImageAspectFlagBits::eColor,
+        mipLevels);
 
     commandBuffer.copyBufferToImage(
         *stagingBuffer,
         *image,
         vk::ImageLayout::eTransferDstOptimal,
-        region);
+        regions);
 
     transitionImageLayout(
         commandBuffer,
@@ -242,7 +255,8 @@ void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &
         vk::AccessFlagBits2::eShaderSampledRead,
         vk::PipelineStageFlagBits2::eTransfer,
         vk::PipelineStageFlagBits2::eFragmentShader,
-        vk::ImageAspectFlagBits::eColor);
+        vk::ImageAspectFlagBits::eColor,
+        mipLevels);
   };
 
   gpuCommand.submitSingleTimeCommands(record, true);

@@ -107,7 +107,7 @@ vk::raii::Sampler Renderer::createSampler()
 			.magFilter = vk::Filter::eNearest,
 			.minFilter = vk::Filter::eNearest,
 
-			.mipmapMode = vk::SamplerMipmapMode::eNearest,
+			.mipmapMode = vk::SamplerMipmapMode::eLinear,
 
 			.addressModeU = vk::SamplerAddressMode::eRepeat,
 			.addressModeV = vk::SamplerAddressMode::eRepeat,

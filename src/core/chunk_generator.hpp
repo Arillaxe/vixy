@@ -25,6 +25,7 @@ struct Heightmap
 
 constexpr int TREE_CANOPY_RADIUS = 2;
 constexpr int TREE_MAX_COARSE_STEP = 4;
+constexpr int TREE_COARSE_COVERAGE_DIVISOR = 4;
 
 struct Tree
 {

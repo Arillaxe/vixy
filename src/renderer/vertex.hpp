@@ -17,9 +17,9 @@ struct ChunkVertex
   uint32_t data;
   uint32_t textureId;
 
-  static constexpr uint32_t pack(uint32_t x, uint32_t y, uint32_t z, uint32_t u, uint32_t v, uint32_t face)
+  static constexpr uint32_t pack(uint32_t x, uint32_t y, uint32_t z, uint32_t face)
   {
-    return x | (y << 5) | (z << 10) | (u << 15) | (v << 20) | (face << 25);
+    return x | (y << 5) | (z << 10) | (face << 15);
   }
 };
 
