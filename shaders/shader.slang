@@ -137,14 +137,18 @@ VSOutput vertMain(ChunkVSInput input) {
     }
     float3 voxel = worldPos / VOXEL_SIZE;
     float2 uv;
+    uint uvFace = face;
 
-    if (face == 0)
+    if (face == HEIGHTFIELD_FACE && abs(normal.y) < 0.5)
+        uvFace = abs(normal.x) > abs(normal.z) ? (normal.x > 0.0 ? 0 : 1) : (normal.z > 0.0 ? 4 : 5);
+
+    if (uvFace == 0)
         uv = float2(-voxel.z, -voxel.y);
-    else if (face == 1)
+    else if (uvFace == 1)
         uv = float2(voxel.z, -voxel.y);
-    else if (face == 4)
+    else if (uvFace == 4)
         uv = float2(voxel.x, -voxel.y);
-    else if (face == 5)
+    else if (uvFace == 5)
         uv = float2(-voxel.x, -voxel.y);
     else
         uv = voxel.xz;
