@@ -24,9 +24,26 @@ struct Heightmap
 class ChunkGenerator
 {
 private:
+  struct Gradient
+  {
+    double x;
+    double z;
+  };
+
   siv::PerlinNoise perlin;
+  uint32_t gullySeed;
 
   double ridgedNoise(double x, double z, int octaves);
+  double baseHeight(int x, int z);
+  Gradient latticeGradient(int latticeX, int latticeZ);
+  static Gradient interpolateGradient(
+      const Gradient &g00,
+      const Gradient &g10,
+      const Gradient &g01,
+      const Gradient &g11,
+      int offsetX,
+      int offsetZ);
+  int finishHeight(int x, int z, double base, const Gradient &gradient);
 
 public:
   ChunkGenerator(uint32_t seed);
