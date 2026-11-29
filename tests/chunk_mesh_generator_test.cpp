@@ -335,6 +335,50 @@ TEST_CASE("only the touching voxels of a neighbour chunk cull border faces")
   CHECK(faceArea(quads, FACE_POS_X) == CHUNK_SIZE * CHUNK_SIZE);
 }
 
+TEST_CASE("indices are grouped by face direction with per-face counts")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  chunk.getVoxel(0, 0, 0).type = BLOCK_DIRT;
+  chunk.getVoxel(3, 9, 2).type = BLOCK_GRASS;
+  fillBox(chunk, {4, 2, 6}, {9, 5, 8}, BLOCK_DIRT);
+  fillBox(chunk, {10, 10, 10}, {12, 11, 13}, BLOCK_GRASS);
+  ChunkMeshGenerator generator(world);
+
+  ChunkMesh mesh = generator.getChunkMesh(chunk);
+  std::vector<Quad> quads = getQuads(mesh);
+
+  uint32_t total = 0;
+  for (uint32_t count : mesh.faceIndexCounts)
+    total += count;
+  REQUIRE(total == mesh.indices.size());
+
+  uint32_t first = 0;
+  for (uint32_t face = 0; face < CHUNK_FACE_COUNT; face++)
+  {
+    CAPTURE(face);
+    const uint32_t count = mesh.faceIndexCounts[face];
+    CHECK(count == static_cast<uint32_t>(countFaces(quads, face)) * 6);
+
+    for (uint32_t i = first; i < first + count; i++)
+      CHECK(decode(mesh.vertices[mesh.indices[i]]).face == face);
+
+    first += count;
+  }
+}
+
+TEST_CASE("an empty chunk has no face groups")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  ChunkMeshGenerator generator(world);
+
+  ChunkMesh mesh = generator.getChunkMesh(chunk);
+
+  for (uint32_t count : mesh.faceIndexCounts)
+    CHECK(count == 0);
+}
+
 TEST_CASE("a chunk's mesh does not depend on its world position")
 {
   auto buildMesh = [](glm::ivec3 pos)

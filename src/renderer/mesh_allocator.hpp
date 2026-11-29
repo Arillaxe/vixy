@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <variant>
 #include <core/arena_allocator.hpp>
+#include <core/chunk_mesh.hpp>
 #include <renderer/vertex.hpp>
 #include <renderer/gpu/gpu_resource.hpp>
 
@@ -18,6 +19,7 @@ struct MeshAllocation
   uint32_t vertexCount;
   uint32_t indexOffset;
   uint32_t indexCount;
+  std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
 };
 
 // Messages from the chunk thread to the renderer. Loads and unloads share one
@@ -62,7 +64,7 @@ public:
   MeshAllocator(const MeshAllocator &) = delete;
   MeshAllocator &operator=(const MeshAllocator &) = delete;
 
-  MeshAllocation allocate(std::vector<ChunkVertex> &vertices, std::vector<uint32_t> &indices);
+  MeshAllocation allocate(const ChunkMesh &mesh);
   void free(MeshAllocation &allocation);
   bool needsFlush(size_t vertexCount, size_t indexCount) const;
   void flush();

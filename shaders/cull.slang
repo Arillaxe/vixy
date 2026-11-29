@@ -1,9 +1,11 @@
+static const uint FACE_COUNT = 6;
+static const uint MAX_DRAWS_PER_CHUNK = FACE_COUNT / 2;
+
 struct ChunkCullData {
     float4 originScale;
-    uint indexCount;
     uint firstIndex;
     int vertexOffset;
-    uint pad;
+    uint faceIndexCounts[FACE_COUNT];
 };
 
 struct DrawCommand {
@@ -16,11 +18,12 @@ struct DrawCommand {
 
 struct CullPushConstants {
     float4 planes[6];
+    float3 cameraPosition;
+    float chunkExtent;
     uint slotCount;
     uint outputBase;
     uint countIndex;
     uint maxDraws;
-    float chunkExtent;
 };
 [[vk::push_constant]]
 CullPushConstants push;
@@ -45,6 +48,15 @@ bool isVisible(float3 aabbMin, float3 aabbMax) {
     return true;
 }
 
+bool isFaceGroupVisible(uint face, float3 aabbMin, float3 aabbMax) {
+    uint axis = face / 2;
+
+    if (face % 2 == 0)
+        return push.cameraPosition[axis] > aabbMin[axis];
+
+    return push.cameraPosition[axis] < aabbMax[axis];
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cullMain(uint3 threadId : SV_DispatchThreadID) {
@@ -55,30 +67,63 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
     ChunkCullData chunk = chunks[slot];
 
-    if (chunk.indexCount == 0)
-        return;
-
     float3 aabbMin = chunk.originScale.xyz;
     float3 aabbMax = aabbMin + push.chunkExtent;
 
     if (!isVisible(aabbMin, aabbMax))
         return;
 
-    uint drawId;
-    InterlockedAdd(counts[push.countIndex], 1, drawId);
+    uint runFirst[MAX_DRAWS_PER_CHUNK];
+    uint runCount[MAX_DRAWS_PER_CHUNK];
+    uint runTotal = 0;
+    bool inRun = false;
+    uint offset = chunk.firstIndex;
 
-    if (drawId >= push.maxDraws)
+    for (uint face = 0; face < FACE_COUNT; face++) {
+        uint count = chunk.faceIndexCounts[face];
+
+        if (count == 0)
+            continue;
+
+        if (!isFaceGroupVisible(face, aabbMin, aabbMax)) {
+            inRun = false;
+            offset += count;
+            continue;
+        }
+
+        if (!inRun) {
+            runFirst[runTotal] = offset;
+            runCount[runTotal] = 0;
+            runTotal++;
+            inRun = true;
+        }
+
+        runCount[runTotal - 1] += count;
+        offset += count;
+    }
+
+    if (runTotal == 0)
         return;
 
-    uint outputId = push.outputBase + drawId;
+    uint drawBase;
+    InterlockedAdd(counts[push.countIndex], runTotal, drawBase);
 
-    instances[outputId] = chunk.originScale;
+    for (uint run = 0; run < runTotal; run++) {
+        uint drawId = drawBase + run;
 
-    DrawCommand command;
-    command.indexCount = chunk.indexCount;
-    command.instanceCount = 1;
-    command.firstIndex = chunk.firstIndex;
-    command.vertexOffset = chunk.vertexOffset;
-    command.firstInstance = outputId;
-    commands[outputId] = command;
+        if (drawId >= push.maxDraws)
+            return;
+
+        uint outputId = push.outputBase + drawId;
+
+        instances[outputId] = chunk.originScale;
+
+        DrawCommand command;
+        command.indexCount = runCount[run];
+        command.instanceCount = 1;
+        command.firstIndex = runFirst[run];
+        command.vertexOffset = chunk.vertexOffset;
+        command.firstInstance = outputId;
+        commands[outputId] = command;
+    }
 }

@@ -352,34 +352,42 @@ void ChunkMeshGenerator::greedyMeshFaces(
 
 ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk)
 {
-  std::vector<ChunkVertex> vertices{};
-  std::vector<uint32_t> indices{};
+  ChunkMesh mesh{};
 
   BinaryGrids solid = getBinaryGrids(chunk, 0);
 
+  std::array<BinaryGrids, BLOCK_TYPE_COUNT> occupancy{};
+
   for (uint32_t material = BLOCK_AIR + 1; material < BLOCK_TYPE_COUNT; material++)
+    occupancy[material] = getBinaryGrids(chunk, material);
+
+  constexpr std::array<std::pair<Axis, AxisDirection>, CHUNK_FACE_COUNT> faceOrder = {{
+      {Axis::X, AxisDirection::Positive},
+      {Axis::X, AxisDirection::Negative},
+      {Axis::Y, AxisDirection::Positive},
+      {Axis::Y, AxisDirection::Negative},
+      {Axis::Z, AxisDirection::Positive},
+      {Axis::Z, AxisDirection::Negative},
+  }};
+
+  for (uint32_t face = 0; face < CHUNK_FACE_COUNT; face++)
   {
-    BinaryGrids occupancy = getBinaryGrids(chunk, material);
+    const auto [axis, axisDirection] = faceOrder[face];
+    const size_t firstIndex = mesh.indices.size();
 
-    std::array<FaceConfig, 6> faceConfigs = {{
-        {Axis::X, AxisDirection::Positive, occupancy.yz},
-        {Axis::X, AxisDirection::Negative, occupancy.yz},
-        {Axis::Y, AxisDirection::Positive, occupancy.xz},
-        {Axis::Y, AxisDirection::Negative, occupancy.xz},
-        {Axis::Z, AxisDirection::Positive, occupancy.xy},
-        {Axis::Z, AxisDirection::Negative, occupancy.xy},
-    }};
+    BinaryGrid BinaryGrids::*plane = (axis == Axis::X)   ? &BinaryGrids::yz
+                                     : (axis == Axis::Y) ? &BinaryGrids::xz
+                                                         : &BinaryGrids::xy;
 
-    for (auto &config : faceConfigs)
+    for (uint32_t material = BLOCK_AIR + 1; material < BLOCK_TYPE_COUNT; material++)
     {
-      BinaryGrid &solidPlane = (config.axis == Axis::X) ? solid.yz
-                             : (config.axis == Axis::Y) ? solid.xz
-                             : solid.xy;
-      BinaryGrid axisFaces = getAxisFaces(config.occupancy, solidPlane, config.axisDirection == AxisDirection::Positive);
+      BinaryGrid axisFaces = getAxisFaces(occupancy[material].*plane, solid.*plane, axisDirection == AxisDirection::Positive);
       BinaryGrid axisFacesSwizzled = swizzleFaces(axisFaces);
-      greedyMeshFaces(axisFacesSwizzled, config.axis, config.axisDirection, vertices, indices, material);
+      greedyMeshFaces(axisFacesSwizzled, axis, axisDirection, mesh.vertices, mesh.indices, material);
     }
+
+    mesh.faceIndexCounts[face] = static_cast<uint32_t>(mesh.indices.size() - firstIndex);
   }
 
-  return {vertices, indices};
+  return mesh;
 }
