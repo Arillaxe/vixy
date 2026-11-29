@@ -353,7 +353,7 @@ void ChunkSystem::remeshChunk(Chunk &chunk)
   if (meshAllocator.needsFlush(mesh.vertices.size(), mesh.indices.size()))
     flushUploads();
 
-  auto meshAllocation = meshAllocator.allocate(mesh.vertices, mesh.indices);
+  auto meshAllocation = meshAllocator.allocate(mesh);
   meshAllocation.pos = chunk.pos;
 
   if (it != meshAllocations.end())

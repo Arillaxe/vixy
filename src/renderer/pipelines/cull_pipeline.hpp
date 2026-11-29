@@ -5,30 +5,33 @@
 #include <renderer/gpu/gpu_context.hpp>
 #include <renderer/gpu/gpu_resource.hpp>
 #include <renderer/gpu/gpu_shader.hpp>
+#include <core/chunk_mesh.hpp>
 #include <cstddef>
 
 struct ChunkCullData
 {
   glm::vec4 originScale;
-  uint32_t indexCount;
   uint32_t firstIndex;
   int32_t vertexOffset;
-  uint32_t pad;
+  std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
 };
 
-static_assert(sizeof(ChunkCullData) == 32 && offsetof(ChunkCullData, indexCount) == 16);
+static_assert(sizeof(ChunkCullData) == 48 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24);
 
 struct CullPushConstants
 {
   glm::vec4 planes[6];
+  glm::vec3 cameraPosition;
+  float chunkExtent;
   uint32_t slotCount;
   uint32_t outputBase;
   uint32_t countIndex;
   uint32_t maxDraws;
-  float chunkExtent;
 };
 
-static_assert(sizeof(CullPushConstants) == 116 && offsetof(CullPushConstants, slotCount) == 96);
+static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, cameraPosition) == 96 && offsetof(CullPushConstants, chunkExtent) == 108 && offsetof(CullPushConstants, slotCount) == 112);
+
+constexpr uint32_t MAX_DRAWS_PER_CHUNK = CHUNK_FACE_COUNT / 2;
 
 constexpr uint32_t CULL_WORKGROUP_SIZE = 64;
 

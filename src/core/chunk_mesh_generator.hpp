@@ -27,13 +27,6 @@ struct BinaryGrids
   BinaryGrid yz{};
 };
 
-struct FaceConfig
-{
-  Axis axis;
-  AxisDirection axisDirection;
-  BinaryGrid occupancy;
-};
-
 class ChunkMeshGenerator
 {
   World &world;

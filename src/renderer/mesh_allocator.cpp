@@ -116,8 +116,11 @@ bool MeshAllocator::needsFlush(size_t vertexCount, size_t indexCount) const
   return stagingOffset + stagingSize > STAGING_BUFFER_SIZE;
 }
 
-MeshAllocation MeshAllocator::allocate(std::vector<ChunkVertex> &vertices, std::vector<uint32_t> &indices)
+MeshAllocation MeshAllocator::allocate(const ChunkMesh &mesh)
 {
+  const std::vector<ChunkVertex> &vertices = mesh.vertices;
+  const std::vector<uint32_t> &indices = mesh.indices;
+
   uint32_t verticesAllocationSize = sizeof(ChunkVertex) * vertices.size();
   uint32_t indicesAllocationSize = sizeof(uint32_t) * indices.size();
   uint32_t stagingSize = alignUp(verticesAllocationSize) + alignUp(indicesAllocationSize);
@@ -156,6 +159,7 @@ MeshAllocation MeshAllocator::allocate(std::vector<ChunkVertex> &vertices, std::
       static_cast<uint32_t>(vertices.size()),
       indicesOffset,
       static_cast<uint32_t>(indices.size()),
+      mesh.faceIndexCounts,
   };
 }
 

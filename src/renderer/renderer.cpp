@@ -13,8 +13,8 @@
 
 static_assert(BLOCK_TEXTURE_COUNT <= MAX_TEXTURES);
 
-constexpr uint32_t MAX_DRAW_COUNT = 100000;
-constexpr uint32_t MAX_CHUNK_SLOTS = MAX_DRAW_COUNT;
+constexpr uint32_t MAX_CHUNK_SLOTS = 100000;
+constexpr uint32_t MAX_DRAW_COUNT = MAX_CHUNK_SLOTS * MAX_DRAWS_PER_CHUNK;
 constexpr uint32_t NO_SLOT = UINT32_MAX;
 constexpr vk::DeviceSize MAX_DRAW_SIZE = sizeof(vk::DrawIndexedIndirectCommand) * MAX_DRAW_COUNT;
 constexpr vk::DeviceSize MAX_INSTANCE_SIZE = sizeof(ChunkInstance) * MAX_DRAW_COUNT;
@@ -249,10 +249,9 @@ void Renderer::applyMeshMessages()
 
 			dirtySlots[slot] = ChunkCullData{
 					.originScale = glm::vec4(glm::vec3(pos * CHUNK_SIZE * VOXEL_SIZE), static_cast<float>(VOXEL_SIZE)),
-					.indexCount = allocation.indexCount,
 					.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
 					.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
-					.pad = 0,
+					.faceIndexCounts = allocation.faceIndexCounts,
 			};
 		}
 
@@ -305,11 +304,12 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
 	FrustumCuller culler(camera, aspectRatio);
 
 	CullPushConstants pushConstants{
+			.cameraPosition = camera.position,
+			.chunkExtent = static_cast<float>(CHUNK_SIZE * VOXEL_SIZE),
 			.slotCount = slotCount,
 			.outputBase = MAX_DRAW_COUNT * frameIndex,
 			.countIndex = frameIndex,
 			.maxDraws = MAX_DRAW_COUNT,
-			.chunkExtent = static_cast<float>(CHUNK_SIZE * VOXEL_SIZE),
 	};
 
 	const auto &planes = culler.getPlanes();
