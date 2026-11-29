@@ -9,6 +9,7 @@ struct ChunkVSInput {
     [[vk::location(0)]] uint32_t data;
     [[vk::location(1)]] uint32_t textureId;
     [[vk::location(2)]] float4 originScale;
+    [[vk::location(3)]] float dither;
 };
 
 struct UniformBuffer {
@@ -35,6 +36,7 @@ struct VSOutput {
     nointerpolation uint32_t textureId;
     nointerpolation uint32_t face;
     nointerpolation float step;
+    nointerpolation float dither;
 };
 
 struct PushConstants {
@@ -159,6 +161,7 @@ VSOutput vertMain(ChunkVSInput input) {
     output.forest = forest;
     output.face = face;
     output.step = input.originScale.w / VOXEL_SIZE;
+    output.dither = input.dither;
 
     return output;
 }
@@ -178,12 +181,19 @@ VSOutput entityVertMain(VSInput input) {
     output.forest = 0.0;
     output.face = 2;
     output.step = 1.0;
+    output.dither = 1.0;
 
     return output;
 }
 
 [shader("fragment")]
 float4 fragMain(VSOutput vertIn) : SV_Target {
+    float noise = frac(52.9829189 * frac(dot(vertIn.pos.xy, float2(0.06711056, 0.00583715))));
+    bool ditherVisible = vertIn.dither >= 0.0 ? noise < vertIn.dither : noise >= vertIn.dither + 1.0;
+
+    if (!ditherVisible)
+        discard;
+
     uint textureId = vertIn.textureId & TEXTURE_MASK;
     uint bandTexture = vertIn.textureId >> BAND_TEXTURE_SHIFT;
 
