@@ -53,7 +53,7 @@ TEST_CASE("heightfield mesh has one quad per cell plus edge skirts in one face g
 {
   const int step = 8;
   CoarseSurface surface = makeSurface([](int, int) { return 40.0f; });
-  ChunkMesh mesh = generateHeightfieldMesh(surface, step);
+  ChunkMesh mesh = generateHeightfieldMesh(surface, step, glm::ivec2(0));
 
   CHECK(mesh.vertices.size() == (SURFACE_QUADS + SKIRT_QUADS) * 4);
   CHECK(mesh.indices.size() == (SURFACE_QUADS + SKIRT_QUADS) * 6);
@@ -132,7 +132,7 @@ TEST_CASE("steep heightfield corners turn to stone and drop the forest tint")
 {
   const int step = 8;
   CoarseSurface surface = makeSurface([](int x, int) { return 20.0f + x * 2.0f * step; }, 1.0f);
-  ChunkMesh mesh = generateHeightfieldMesh(surface, step);
+  ChunkMesh mesh = generateHeightfieldMesh(surface, step, glm::ivec2(0));
 
   for (size_t i = 0; i < SURFACE_QUADS * 4; ++i)
   {
@@ -146,7 +146,7 @@ TEST_CASE("forest cover raises and tints flat heightfield ground")
 {
   const int step = 8;
   CoarseSurface surface = makeSurface([](int, int) { return 30.0f; }, 1.0f);
-  ChunkMesh mesh = generateHeightfieldMesh(surface, step);
+  ChunkMesh mesh = generateHeightfieldMesh(surface, step, glm::ivec2(0));
 
   const DecodedHeightfieldVertex vertex = decode(mesh.vertices[0]);
   CHECK(vertex.tint == 1.0f);
@@ -157,7 +157,7 @@ TEST_CASE("skirts hang below the surface edge")
 {
   const int step = 16;
   CoarseSurface surface = makeSurface([](int, int) { return 50.0f; });
-  ChunkMesh mesh = generateHeightfieldMesh(surface, step);
+  ChunkMesh mesh = generateHeightfieldMesh(surface, step, glm::ivec2(0));
 
   for (size_t quad = SURFACE_QUADS; quad < SURFACE_QUADS + SKIRT_QUADS; ++quad)
   {
@@ -166,4 +166,40 @@ TEST_CASE("skirts hang below the surface edge")
     CHECK(bottom.height < top.height - step);
     CHECK((bottom.x == 0 || bottom.x == CHUNK_SIZE || bottom.z == 0 || bottom.z == CHUNK_SIZE));
   }
+}
+
+TEST_CASE("forested heightfield cells get double-sided crossed impostors up to the impostor range")
+{
+  CoarseSurface forest = makeSurface([](int, int) { return 30.0f; }, 1.0f);
+  const size_t baseVertices = (SURFACE_QUADS + SKIRT_QUADS) * 4;
+
+  ChunkMesh near = generateHeightfieldMesh(forest, 8, glm::ivec2(1024, -512));
+  REQUIRE(near.vertices.size() > baseVertices);
+  CHECK((near.vertices.size() - baseVertices) % 8 == 0);
+  CHECK(near.indices.size() - (SURFACE_QUADS + SKIRT_QUADS) * 6 == (near.vertices.size() - baseVertices) * 3);
+  CHECK(near.faceIndexCounts[2] == near.indices.size());
+
+  for (size_t i = baseVertices; i < near.vertices.size(); ++i)
+  {
+    const ChunkVertex &vertex = near.vertices[i];
+    CHECK(((vertex.data >> 15) & 7u) == ChunkVertex::IMPOSTOR_FACE);
+    CHECK((vertex.textureId & ChunkVertex::TEXTURE_MASK) == BLOCK_TEXTURE_OAK_IMPOSTOR);
+    CHECK(ChunkVertex::unpackHeight(vertex.textureId >> ChunkVertex::BAND_TEXTURE_SHIFT) == doctest::Approx(30.0f + FOREST_CANOPY_HEIGHT * IMPOSTOR_CANOPY_LIFT).epsilon(0.001));
+  }
+
+  CHECK(near.maxY >= (30.0f + FOREST_CANOPY_HEIGHT * IMPOSTOR_CANOPY_LIFT + impostorHeight(8)) * VOXEL_SIZE);
+
+  ChunkMesh again = generateHeightfieldMesh(forest, 8, glm::ivec2(1024, -512));
+  CHECK(again.vertices.size() == near.vertices.size());
+
+  CHECK(generateHeightfieldMesh(forest, 16, glm::ivec2(0)).vertices.size() == baseVertices);
+  CHECK(generateHeightfieldMesh(makeSurface([](int, int) { return 30.0f; }), 8, glm::ivec2(0)).vertices.size() == baseVertices);
+}
+
+TEST_CASE("stone slopes get no impostors even under full forest cover")
+{
+  const int step = 8;
+  CoarseSurface steep = makeSurface([](int x, int) { return 20.0f + x * 2.0f * step; }, 1.0f);
+
+  CHECK(generateHeightfieldMesh(steep, step, glm::ivec2(0)).vertices.size() == (SURFACE_QUADS + SKIRT_QUADS) * 4);
 }

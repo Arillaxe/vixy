@@ -26,6 +26,13 @@ struct ChunkVertex
   static constexpr uint32_t BAND_TEXTURE_SHIFT = 16;
 
   static constexpr uint32_t HEIGHTFIELD_FACE = 6;
+  static constexpr uint32_t IMPOSTOR_FACE = 7;
+  static constexpr uint32_t IMPOSTOR_U_BIT = 1u << 5;
+  static constexpr uint32_t IMPOSTOR_V_BIT = 1u << 6;
+  static constexpr uint32_t IMPOSTOR_PLANE_BIT = 1u << 7;
+  static constexpr uint32_t JITTER_X_SHIFT = 18;
+  static constexpr uint32_t JITTER_Z_SHIFT = 24;
+  static constexpr uint32_t JITTER_MAX = 63;
   static constexpr uint32_t TINT_MAX = 31;
   static constexpr float HEIGHT_SCALE = 64.0f;
   static constexpr float HEIGHT_OFFSET = 256.0f;

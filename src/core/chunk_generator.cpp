@@ -50,7 +50,6 @@ namespace
   constexpr int DIRT_DEPTH = 3;
   constexpr int STEEP_DROP = 2;
 
-  constexpr int TREE_CELL_SIZE = 7;
   constexpr int TREE_CELL_MARGIN = 1;
   constexpr int TREE_JITTER = TREE_CELL_SIZE - 2 * TREE_CELL_MARGIN;
   constexpr int TREE_MIN_TRUNK_HEIGHT = 4;
@@ -63,8 +62,6 @@ namespace
   constexpr double FOREST_OFFSET = 13000.61;
   constexpr double FOREST_EDGE_LOW = -0.2;
   constexpr double FOREST_EDGE_HIGH = 0.3;
-  constexpr double TREE_MIN_DENSITY = 0.04;
-  constexpr double TREE_MAX_DENSITY = 0.6;
 
   static_assert(TREE_JITTER > 0);
   static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED >= TREE_CANOPY_RADIUS * TREE_CANOPY_RADIUS);

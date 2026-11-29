@@ -31,6 +31,29 @@ namespace
   {
     return surface.height(cornerX, cornerZ) + tintAt(surface, cornerX, cornerZ, step) * FOREST_CANOPY_HEIGHT;
   }
+
+  uint32_t hashQuad(int x, int z, int step)
+  {
+    uint32_t hash = static_cast<uint32_t>(x) * 0x8da6b343u ^ static_cast<uint32_t>(z) * 0xd8163841u ^ static_cast<uint32_t>(step) * 0xcb1ab31fu;
+
+    hash ^= hash >> 16;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16;
+
+    return hash;
+  }
+}
+
+float impostorCluster(int step)
+{
+  return std::max(1.0f, static_cast<float>(step) / IMPOSTOR_BASE_STEP);
+}
+
+float impostorHeight(int step)
+{
+  return IMPOSTOR_HEIGHT * (0.75f + 0.25f * impostorCluster(step));
 }
 
 HeightfieldCorner getHeightfieldCorner(const CoarseSurface &surface, int cornerX, int cornerZ, int step)
@@ -46,7 +69,7 @@ HeightfieldCorner getHeightfieldCorner(const CoarseSurface &surface, int cornerX
   };
 }
 
-ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step)
+ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::ivec2 origin)
 {
   constexpr int CORNERS = CHUNK_SIZE + 1;
 
@@ -133,6 +156,67 @@ ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step)
     pushSkirt({CHUNK_SIZE, i}, {CHUNK_SIZE, i + 1}, quadTexture(CHUNK_SIZE - 1, i), false);
     pushSkirt({i, 0}, {i + 1, 0}, quadTexture(i, 0), false);
     pushSkirt({i, CHUNK_SIZE}, {i + 1, CHUNK_SIZE}, quadTexture(i, CHUNK_SIZE - 1), true);
+  }
+
+  if (step <= IMPOSTOR_MAX_STEP)
+  {
+    const float cluster = impostorCluster(step);
+    const float treesPerArea = static_cast<float>(step * step) / (TREE_CELL_SIZE * TREE_CELL_SIZE) / (cluster * cluster);
+
+    for (int x = 0; x < CHUNK_SIZE; ++x)
+    {
+      for (int z = 0; z < CHUNK_SIZE; ++z)
+      {
+        const HeightfieldCorner &c00 = cornerAt(x, z);
+        const HeightfieldCorner &c10 = cornerAt(x + 1, z);
+        const HeightfieldCorner &c01 = cornerAt(x, z + 1);
+        const HeightfieldCorner &c11 = cornerAt(x + 1, z + 1);
+
+        if (quadTexture(x, z) != BLOCK_FACE_TEXTURES[BLOCK_GRASS].top)
+          continue;
+
+        const float cover = (c00.tint + c10.tint + c01.tint + c11.tint) * 0.25f;
+        const float density = static_cast<float>(TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * cover);
+        const uint32_t hash = hashQuad(origin.x + x * step, origin.y + z * step, step);
+
+        if (cover <= 0.0f || (hash & 0xffffu) / 65536.0f >= density * treesPerArea)
+          continue;
+
+        const uint32_t jitterX = (hash >> 16) & ChunkVertex::JITTER_MAX;
+        const uint32_t jitterZ = (hash >> 22) & ChunkVertex::JITTER_MAX;
+        const float fx = IMPOSTOR_JITTER_MIN + IMPOSTOR_JITTER_RANGE * jitterX / ChunkVertex::JITTER_MAX;
+        const float fz = IMPOSTOR_JITTER_MIN + IMPOSTOR_JITTER_RANGE * jitterZ / ChunkVertex::JITTER_MAX;
+        const float ground = glm::mix(
+            glm::mix(surface.height(x, z), surface.height(x + 1, z), fx),
+            glm::mix(surface.height(x, z + 1), surface.height(x + 1, z + 1), fx),
+            fz) +
+                            cover * FOREST_CANOPY_HEIGHT * IMPOSTOR_CANOPY_LIFT;
+        const uint32_t textureId = ChunkVertex::packTexture(BLOCK_TEXTURE_OAK_IMPOSTOR, ChunkVertex::packHeight(ground));
+
+        maxHeight = std::max(maxHeight, ground + impostorHeight(step));
+
+        for (uint32_t plane = 0; plane < 2; ++plane)
+        {
+          for (uint32_t corner = 0; corner < 4; ++corner)
+          {
+            uint32_t data = ChunkVertex::pack(static_cast<uint32_t>(x), 0, static_cast<uint32_t>(z), ChunkVertex::IMPOSTOR_FACE) |
+                            (jitterX << ChunkVertex::JITTER_X_SHIFT) | (jitterZ << ChunkVertex::JITTER_Z_SHIFT);
+
+            if (corner & 1u)
+              data |= ChunkVertex::IMPOSTOR_U_BIT;
+            if (corner & 2u)
+              data |= ChunkVertex::IMPOSTOR_V_BIT;
+            if (plane)
+              data |= ChunkVertex::IMPOSTOR_PLANE_BIT;
+
+            mesh.vertices.push_back({data, textureId});
+          }
+
+          pushIndices(false);
+          pushIndices(true);
+        }
+      }
+    }
   }
 
   mesh.faceIndexCounts[TOP_FACE] = static_cast<uint32_t>(mesh.indices.size());
