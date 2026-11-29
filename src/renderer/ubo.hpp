@@ -17,7 +17,7 @@ struct UniformBufferObject
   float fogEnd;
   float detailFadeStart;
   float detailFadeEnd;
-  float padding;
+  uint32_t forestTextureId;
 };
 
 static_assert(offsetof(UniformBufferObject, view) == 0);
@@ -29,6 +29,7 @@ static_assert(offsetof(UniformBufferObject, fogStart) == 156);
 static_assert(offsetof(UniformBufferObject, fogEnd) == 160);
 static_assert(offsetof(UniformBufferObject, detailFadeStart) == 164);
 static_assert(offsetof(UniformBufferObject, detailFadeEnd) == 168);
+static_assert(offsetof(UniformBufferObject, forestTextureId) == 172);
 static_assert(sizeof(UniformBufferObject) == 176);
 
 #endif // UBO_HPP

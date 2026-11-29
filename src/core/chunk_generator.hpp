@@ -23,6 +23,23 @@ struct Heightmap
   }
 };
 
+constexpr int ROCK_LINE = 130;
+constexpr int SURFACE_MARGIN = 2;
+constexpr int SURFACE_SIZE = CHUNK_SIZE + 1 + 2 * SURFACE_MARGIN;
+
+struct CoarseSurface
+{
+  std::array<float, SURFACE_SIZE * SURFACE_SIZE> heights;
+  std::array<float, SURFACE_SIZE * SURFACE_SIZE> forest;
+
+  static constexpr int index(int cornerX, int cornerZ) { return (cornerX + SURFACE_MARGIN) * SURFACE_SIZE + (cornerZ + SURFACE_MARGIN); }
+
+  float &height(int cornerX, int cornerZ) { return heights[index(cornerX, cornerZ)]; }
+  float height(int cornerX, int cornerZ) const { return heights[index(cornerX, cornerZ)]; }
+  float &forestCover(int cornerX, int cornerZ) { return forest[index(cornerX, cornerZ)]; }
+  float forestCover(int cornerX, int cornerZ) const { return forest[index(cornerX, cornerZ)]; }
+};
+
 constexpr int TREE_CANOPY_RADIUS = 2;
 constexpr int TREE_MAX_COARSE_STEP = 4;
 constexpr int TREE_COARSE_COVERAGE_DIVISOR = 4;
@@ -68,7 +85,9 @@ private:
       const Gradient &g11,
       int offsetX,
       int offsetZ);
+  double surfaceHeight(int x, int z, double base, const Gradient &gradient);
   int finishHeight(int x, int z, double base, const Gradient &gradient);
+  double forestCover(int x, int z);
   std::array<int, 5> getSiteHeights(int x, int z);
   std::optional<Tree> getTreeInCell(int cellX, int cellZ);
   std::vector<Tree> collectTrees(int minX, int minZ, int size);
@@ -79,6 +98,7 @@ public:
   int getWorldHeight(int x, int z);
   Heightmap getHeightmap(int x, int z);
   Heightmap getCoarseHeightmap(int cellX, int cellZ, int step);
+  CoarseSurface getCoarseSurface(int cellX, int cellZ, int step);
   std::vector<Tree> getTrees(int chunkX, int chunkZ);
   std::vector<Tree> getCoarseTrees(int cellX, int cellZ, int step);
   std::vector<int> getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees = {}, int step = 1);

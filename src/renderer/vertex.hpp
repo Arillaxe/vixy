@@ -25,6 +25,12 @@ struct ChunkVertex
   static constexpr uint32_t TEXTURE_MASK = 0xffffu;
   static constexpr uint32_t BAND_TEXTURE_SHIFT = 16;
 
+  static constexpr uint32_t HEIGHTFIELD_FACE = 6;
+  static constexpr uint32_t TINT_MAX = 31;
+  static constexpr float HEIGHT_SCALE = 64.0f;
+  static constexpr float HEIGHT_OFFSET = 256.0f;
+  static constexpr uint32_t HEIGHT_MAX = 0xffffu;
+
   static constexpr uint32_t pack(uint32_t x, uint32_t y, uint32_t z, uint32_t face)
   {
     return x | (y << 5) | (z << 10) | (face << 15);
@@ -38,6 +44,21 @@ struct ChunkVertex
     };
 
     return SMOOTH_NORMAL_BIT | (quantize(normal.x) << NORMAL_X_SHIFT) | (quantize(normal.z) << NORMAL_Z_SHIFT);
+  }
+
+  static uint32_t packHeight(float height)
+  {
+    return static_cast<uint32_t>(glm::clamp(std::lround((height + HEIGHT_OFFSET) * HEIGHT_SCALE), 0L, static_cast<long>(HEIGHT_MAX)));
+  }
+
+  static float unpackHeight(uint32_t packed)
+  {
+    return static_cast<float>(packed) / HEIGHT_SCALE - HEIGHT_OFFSET;
+  }
+
+  static uint32_t packTint(float tint)
+  {
+    return static_cast<uint32_t>(glm::clamp(std::lround(tint * TINT_MAX), 0L, static_cast<long>(TINT_MAX)));
   }
 
   static constexpr uint32_t packTexture(uint32_t texture, uint32_t bandTexture)

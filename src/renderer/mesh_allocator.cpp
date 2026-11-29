@@ -160,6 +160,8 @@ MeshAllocation MeshAllocator::allocate(const ChunkMesh &mesh)
       indicesOffset,
       static_cast<uint32_t>(indices.size()),
       mesh.faceIndexCounts,
+      mesh.minY,
+      mesh.maxY,
   };
 }
 

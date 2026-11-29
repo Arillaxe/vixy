@@ -21,6 +21,7 @@ struct UniformBuffer {
     float fogEnd;
     float detailFadeStart;
     float detailFadeEnd;
+    uint forestTextureId;
 };
 ConstantBuffer<UniformBuffer> ubo;
 
@@ -30,6 +31,7 @@ struct VSOutput {
     float4 color;
     float3 worldPos;
     float bandY;
+    float forest;
     nointerpolation uint32_t textureId;
     nointerpolation uint32_t face;
     nointerpolation float step;
@@ -55,14 +57,20 @@ static const float BAND_EPSILON = 0.001;
 static const uint TEXTURE_MASK = 0xffff;
 static const uint BAND_TEXTURE_SHIFT = 16;
 static const float MAX_MIP_LEVEL = 16.0;
+static const uint HEIGHTFIELD_FACE = 6;
+static const float HEIGHT_SCALE = 64.0;
+static const float HEIGHT_OFFSET = 256.0;
+static const float TINT_MAX = 31.0;
 
-static const float3 faceNormals[6] = {
+static const float3 faceNormals[8] = {
     float3(1, 0, 0),
     float3(-1, 0, 0),
     float3(0, 1, 0),
     float3(0, -1, 0),
     float3(0, 0, 1),
     float3(0, 0, -1),
+    float3(0, 1, 0),
+    float3(0, 1, 0),
 };
 
 [shader("vertex")]
@@ -81,6 +89,12 @@ VSOutput vertMain(ChunkVSInput input) {
     }
 
     float3 worldPos = input.originScale.xyz + local * input.originScale.w;
+    float forest = 0.0;
+
+    if (face == HEIGHTFIELD_FACE) {
+        worldPos.y = (float(input.textureId >> BAND_TEXTURE_SHIFT) / HEIGHT_SCALE - HEIGHT_OFFSET) * VOXEL_SIZE;
+        forest = local.y / TINT_MAX;
+    }
     float3 voxel = worldPos / VOXEL_SIZE;
     float2 uv;
 
@@ -101,6 +115,7 @@ VSOutput vertMain(ChunkVSInput input) {
     output.color = max(dot(normal, sunDir), 0.2);
     output.textureId = input.textureId;
     output.bandY = local.y;
+    output.forest = forest;
     output.face = face;
     output.step = input.originScale.w / VOXEL_SIZE;
 
@@ -119,6 +134,7 @@ VSOutput entityVertMain(VSInput input) {
     output.color = max(dot(input.normal, sunDir), 0.2);
     output.textureId = input.textureId;
     output.bandY = 0.0;
+    output.forest = 0.0;
     output.face = 2;
     output.step = 1.0;
 
@@ -130,7 +146,7 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
     uint textureId = vertIn.textureId & TEXTURE_MASK;
     uint bandTexture = vertIn.textureId >> BAND_TEXTURE_SHIFT;
 
-    if (bandTexture != 0 && vertIn.step > 1.0 && vertIn.face != 2 && vertIn.face != 3) {
+    if (bandTexture != 0 && vertIn.step > 1.0 && vertIn.face != 2 && vertIn.face != 3 && vertIn.face != HEIGHTFIELD_FACE) {
         float bandY = vertIn.bandY - BAND_EPSILON;
         float depthBelowTop = (floor(bandY) + 1.0 - bandY) * vertIn.step;
 
@@ -145,6 +161,11 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
 
     if (detailFade > 0.0)
         texel = lerp(texel, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL), detailFade);
+
+    if (vertIn.forest > 0.0) {
+        float4 canopy = textures[NonUniformResourceIndex(ubo.forestTextureId)].SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL);
+        texel.rgb = lerp(texel.rgb, canopy.rgb, vertIn.forest);
+    }
 
     if (texel.a < 0.5)
         discard;

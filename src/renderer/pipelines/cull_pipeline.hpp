@@ -14,9 +14,12 @@ struct ChunkCullData
   uint32_t firstIndex;
   int32_t vertexOffset;
   std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
+  float minY;
+  float maxY;
+  float padding[2];
 };
 
-static_assert(sizeof(ChunkCullData) == 48 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24);
+static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, minY) == 48);
 
 struct CullPushConstants
 {

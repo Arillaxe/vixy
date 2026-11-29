@@ -6,6 +6,7 @@
 #include <core/block.hpp>
 #include <core/chunk_mesh.hpp>
 #include <core/raycast.hpp>
+#include <core/heightfield_mesh.hpp>
 #include <algorithm>
 
 namespace
@@ -411,6 +412,13 @@ void ChunkSystem::loadCoarseCell(const LodCell &cell)
 {
   ChunkGenerator &generator = world.getGenerator();
   const int step = cell.size();
+
+  if (cell.level >= LOD_HEIGHTFIELD_MIN_LEVEL)
+  {
+    uploadMesh({cell.x, 0, cell.z, cell.level}, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step));
+    coarseChunkYs.insert_or_assign(cell, std::vector<int>{0});
+    return;
+  }
 
   Heightmap heightmap = generator.getCoarseHeightmap(cell.x, cell.z, step);
   std::vector<Tree> trees = generator.getCoarseTrees(cell.x, cell.z, step);
