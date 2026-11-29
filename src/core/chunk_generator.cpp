@@ -51,6 +51,26 @@ namespace
   constexpr int STEEP_DROP = 2;
   constexpr int ROCK_LINE = 130;
 
+  constexpr int TREE_CELL_SIZE = 7;
+  constexpr int TREE_CELL_MARGIN = 1;
+  constexpr int TREE_JITTER = TREE_CELL_SIZE - 2 * TREE_CELL_MARGIN;
+  constexpr int TREE_MIN_TRUNK_HEIGHT = 4;
+  constexpr int TREE_TRUNK_HEIGHT_RANGE = 3;
+  constexpr int TREE_MIN_CANOPY_RADIUS_SQUARED = 5;
+  constexpr int TREE_CANOPY_RADIUS_SQUARED_RANGE = 4;
+  constexpr int TREE_CANOPY_EDGE = 3;
+  constexpr uint32_t TREE_SALT = 0x9e3779b9u;
+  constexpr double FOREST_FREQUENCY = 0.006;
+  constexpr double FOREST_OFFSET = 13000.61;
+  constexpr double FOREST_EDGE_LOW = -0.2;
+  constexpr double FOREST_EDGE_HIGH = 0.3;
+  constexpr double TREE_MIN_DENSITY = 0.04;
+  constexpr double TREE_MAX_DENSITY = 0.6;
+
+  static_assert(TREE_JITTER > 0);
+  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED >= TREE_CANOPY_RADIUS * TREE_CANOPY_RADIUS);
+  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED + TREE_CANOPY_RADIUS_SQUARED_RANGE - 1 < (TREE_CANOPY_RADIUS + 1) * (TREE_CANOPY_RADIUS + 1));
+
   struct SplinePoint
   {
     double x;
@@ -182,7 +202,102 @@ namespace
   }
 }
 
-ChunkGenerator::ChunkGenerator(uint32_t seed) : perlin(seed), gullySeed(seed)
+BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
+{
+  const int dx = x - tree.x;
+  const int dz = z - tree.z;
+
+  if (y < tree.y)
+    return BLOCK_AIR;
+
+  if (dx == 0 && dz == 0 && y <= tree.trunkTop())
+    return BLOCK_OAK_LOG;
+
+  const int dy = y - tree.trunkTop();
+  const int distanceSquared = dx * dx + dy * dy + dz * dz;
+
+  if (distanceSquared > tree.canopyRadiusSquared)
+    return BLOCK_AIR;
+
+  if (distanceSquared > tree.canopyRadiusSquared - TREE_CANOPY_EDGE &&
+      (hashCell(dx * 16 + dy, dz, tree.seed) & 3u) == 0)
+    return BLOCK_AIR;
+
+  return BLOCK_OAK_LEAVES;
+}
+
+void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
+{
+  const glm::ivec3 origin = chunk.pos * CHUNK_SIZE;
+  const int offset = step / 2;
+
+  auto toLocal = [&](int voxel, int chunkOrigin, int &local)
+  {
+    if (floorMod(voxel - offset, step) != 0)
+      return false;
+
+    local = floorDiv(voxel - offset, step) - chunkOrigin;
+
+    return local >= 0 && local < CHUNK_SIZE;
+  };
+
+  auto inChunk = [](const glm::ivec3 &local)
+  {
+    return glm::all(glm::greaterThanEqual(local, glm::ivec3(0))) && glm::all(glm::lessThan(local, glm::ivec3(CHUNK_SIZE)));
+  };
+
+  auto write = [&chunk](const glm::ivec3 &local, BlockType type)
+  {
+    Voxel &voxel = chunk.getVoxel(local.x, local.y, local.z);
+
+    if (voxel.type == BLOCK_AIR)
+      ++chunk.voxelCount;
+    else if (!(type == BLOCK_OAK_LOG && voxel.type == BLOCK_OAK_LEAVES))
+      return;
+
+    voxel.type = static_cast<uint8_t>(type);
+  };
+
+  for (const Tree &tree : trees)
+  {
+    for (int x = tree.x - TREE_CANOPY_RADIUS; x <= tree.x + TREE_CANOPY_RADIUS; ++x)
+    {
+      int localX;
+
+      if (!toLocal(x, origin.x, localX))
+        continue;
+
+      for (int z = tree.z - TREE_CANOPY_RADIUS; z <= tree.z + TREE_CANOPY_RADIUS; ++z)
+      {
+        int localZ;
+
+        if (!toLocal(z, origin.z, localZ))
+          continue;
+
+        for (int y = tree.y; y <= tree.top(); ++y)
+        {
+          int localY;
+
+          if (!toLocal(y, origin.y, localY))
+            continue;
+
+          if (getTreeBlock(tree, x, y, z) == BLOCK_OAK_LEAVES)
+            write({localX, localY, localZ}, BLOCK_OAK_LEAVES);
+        }
+      }
+    }
+
+    for (int y = tree.y; y <= tree.trunkTop(); ++y)
+    {
+      const glm::ivec3 local = glm::ivec3(floorDiv(tree.x, step), floorDiv(y, step), floorDiv(tree.z, step)) - origin;
+
+      if (inChunk(local))
+        write(local, BLOCK_OAK_LOG);
+    }
+  }
+}
+
+ChunkGenerator::ChunkGenerator(uint32_t seed) : perlin(seed), gullySeed(seed), treeSeed(seed ^ TREE_SALT)
 {
 }
 
@@ -473,7 +588,119 @@ Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step)
   return heightmap;
 }
 
-std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap)
+std::array<int, 5> ChunkGenerator::getSiteHeights(int x, int z)
+{
+  const int firstLatticeX = floorDiv(x - 1, GRADIENT_SPACING);
+  const int firstLatticeZ = floorDiv(z - 1, GRADIENT_SPACING);
+
+  std::array<std::array<Gradient, 3>, 3> gradients;
+
+  for (int i = 0; i < 3; ++i)
+  {
+    for (int j = 0; j < 3; ++j)
+      gradients[i][j] = latticeGradient(firstLatticeX + i, firstLatticeZ + j);
+  }
+
+  auto height = [&](int px, int pz)
+  {
+    const int i = floorDiv(px, GRADIENT_SPACING) - firstLatticeX;
+    const int j = floorDiv(pz, GRADIENT_SPACING) - firstLatticeZ;
+
+    Gradient gradient = interpolateGradient(
+        gradients[i][j],
+        gradients[i + 1][j],
+        gradients[i][j + 1],
+        gradients[i + 1][j + 1],
+        floorMod(px, GRADIENT_SPACING),
+        floorMod(pz, GRADIENT_SPACING));
+
+    return finishHeight(px, pz, baseHeight(px, pz), gradient);
+  };
+
+  return {height(x, z), height(x - 1, z), height(x + 1, z), height(x, z - 1), height(x, z + 1)};
+}
+
+std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ)
+{
+  const uint32_t placement = hashCell(cellX, cellZ, treeSeed);
+  const uint32_t shape = hashCell(cellX, cellZ, treeSeed + 1);
+
+  const int x = cellX * TREE_CELL_SIZE + TREE_CELL_MARGIN + static_cast<int>(((placement >> 16) & 0xffu) % TREE_JITTER);
+  const int z = cellZ * TREE_CELL_SIZE + TREE_CELL_MARGIN + static_cast<int>((placement >> 24) % TREE_JITTER);
+
+  const double forest = perlin.normalizedOctave2D(
+      x * FOREST_FREQUENCY + FOREST_OFFSET,
+      z * FOREST_FREQUENCY + FOREST_OFFSET,
+      2);
+  const double density = TREE_MIN_DENSITY +
+                         (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * smoothstep(FOREST_EDGE_LOW, FOREST_EDGE_HIGH, forest);
+
+  if ((placement & 0xffffu) / 65536.0 >= density)
+    return std::nullopt;
+
+  const std::array<int, 5> heights = getSiteHeights(x, z);
+  const int height = heights[0];
+  const int drop = std::max({height - heights[1], height - heights[2], height - heights[3], height - heights[4]});
+
+  if (drop >= STEEP_DROP || height >= ROCK_LINE)
+    return std::nullopt;
+
+  return Tree{
+      .x = x,
+      .y = height + 1,
+      .z = z,
+      .trunkHeight = TREE_MIN_TRUNK_HEIGHT + static_cast<int>(shape % TREE_TRUNK_HEIGHT_RANGE),
+      .canopyRadiusSquared = TREE_MIN_CANOPY_RADIUS_SQUARED + static_cast<int>((shape >> 8) % TREE_CANOPY_RADIUS_SQUARED_RANGE),
+      .seed = shape,
+  };
+}
+
+std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size)
+{
+  const int lowX = minX - TREE_CANOPY_RADIUS;
+  const int lowZ = minZ - TREE_CANOPY_RADIUS;
+  const int highX = minX + size - 1 + TREE_CANOPY_RADIUS;
+  const int highZ = minZ + size - 1 + TREE_CANOPY_RADIUS;
+
+  std::vector<Tree> trees;
+
+  for (int cellX = floorDiv(lowX, TREE_CELL_SIZE); cellX <= floorDiv(highX, TREE_CELL_SIZE); ++cellX)
+  {
+    for (int cellZ = floorDiv(lowZ, TREE_CELL_SIZE); cellZ <= floorDiv(highZ, TREE_CELL_SIZE); ++cellZ)
+    {
+      const int jitterMinX = cellX * TREE_CELL_SIZE + TREE_CELL_MARGIN;
+      const int jitterMinZ = cellZ * TREE_CELL_SIZE + TREE_CELL_MARGIN;
+
+      if (jitterMinX + TREE_JITTER - 1 < lowX || jitterMinX > highX ||
+          jitterMinZ + TREE_JITTER - 1 < lowZ || jitterMinZ > highZ)
+        continue;
+
+      std::optional<Tree> tree = getTreeInCell(cellX, cellZ);
+
+      if (tree && tree->x >= lowX && tree->x <= highX && tree->z >= lowZ && tree->z <= highZ)
+        trees.push_back(*tree);
+    }
+  }
+
+  return trees;
+}
+
+std::vector<Tree> ChunkGenerator::getTrees(int chunkX, int chunkZ)
+{
+  return collectTrees(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, CHUNK_SIZE);
+}
+
+std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step)
+{
+  if (step > TREE_MAX_COARSE_STEP)
+    return {};
+
+  const int size = CHUNK_SIZE * step;
+
+  return collectTrees(cellX * size, cellZ * size, size);
+}
+
+std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees, int step)
 {
   int lowest = heightmap.at(0, 0);
   int highest = lowest;
@@ -495,6 +722,9 @@ std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap)
     lowest = std::min(lowest, heightmap.at(i, -1));
     lowest = std::min(lowest, heightmap.at(i, CHUNK_SIZE));
   }
+
+  for (const Tree &tree : trees)
+    highest = std::max(highest, floorDiv(tree.top() - step / 2, step));
 
   std::vector<int> chunkYs;
 

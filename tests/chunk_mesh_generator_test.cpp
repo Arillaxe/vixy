@@ -436,3 +436,70 @@ TEST_CASE("explicit borders replace world neighbours")
     CHECK(faceArea(quads, FACE_POS_X) == CHUNK_SIZE * CHUNK_SIZE);
   }
 }
+
+TEST_CASE("leaves do not cull the faces of neighbouring blocks")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  chunk.getVoxel(4, 4, 4).type = BLOCK_STONE;
+  chunk.getVoxel(5, 4, 4).type = BLOCK_OAK_LEAVES;
+  chunk.getVoxel(4, 5, 4).type = BLOCK_OAK_LOG;
+  ChunkMeshGenerator generator(world);
+
+  std::vector<Quad> quads = getQuads(generator.getChunkMesh(chunk));
+
+  auto hasFace = [&](uint32_t face, uint32_t textureId, glm::ivec3 voxel)
+  {
+    const int flatAxis = static_cast<int>(face / 2);
+    const int plane = voxel[flatAxis] + (face % 2 == 0 ? 1 : 0);
+
+    for (const Quad &quad : quads)
+    {
+      if (quad.face != face || quad.textureId != textureId || quad.min[flatAxis] != plane)
+        continue;
+
+      glm::ivec3 inside = voxel;
+      inside[flatAxis] = plane;
+
+      if (glm::all(glm::lessThanEqual(quad.min, inside)) && glm::all(glm::greaterThanEqual(quad.max, inside)))
+        return true;
+    }
+
+    return false;
+  };
+
+  CHECK(hasFace(FACE_POS_X, BLOCK_TEXTURE_STONE, {4, 4, 4}));
+  CHECK_FALSE(hasFace(FACE_NEG_X, BLOCK_TEXTURE_OAK_LEAVES, {5, 4, 4}));
+  CHECK_FALSE(hasFace(FACE_POS_Y, BLOCK_TEXTURE_STONE, {4, 4, 4}));
+  CHECK_FALSE(hasFace(FACE_NEG_Y, BLOCK_TEXTURE_OAK_LOG_TOP, {4, 5, 4}));
+}
+
+TEST_CASE("faces between two leaves are kept")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  chunk.getVoxel(4, 4, 4).type = BLOCK_OAK_LEAVES;
+  chunk.getVoxel(5, 4, 4).type = BLOCK_OAK_LEAVES;
+  ChunkMeshGenerator generator(world);
+
+  std::vector<Quad> quads = getQuads(generator.getChunkMesh(chunk));
+
+  CHECK(countFaces(quads, FACE_POS_X) == 2);
+  CHECK(countFaces(quads, FACE_NEG_X) == 2);
+}
+
+TEST_CASE("leaves in a neighbour chunk do not cull border faces")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  fillChunk(chunk, BLOCK_DIRT);
+
+  Chunk &east = addEmptyChunk(world, {1, 0, 0});
+  fillChunk(east, BLOCK_OAK_LEAVES);
+  east.getVoxel(0, 3, 4).type = BLOCK_OAK_LOG;
+
+  ChunkMeshGenerator generator(world);
+  std::vector<Quad> quads = getQuads(generator.getChunkMesh(chunk));
+
+  CHECK(faceArea(quads, FACE_POS_X) == CHUNK_SIZE * CHUNK_SIZE - 1);
+}

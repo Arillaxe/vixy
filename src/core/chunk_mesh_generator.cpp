@@ -17,9 +17,7 @@ BinaryGrids ChunkMeshGenerator::getBinaryGrids(Chunk &chunk, uint32_t material)
       {
         auto &voxel = chunk.getVoxel(x, y, z);
 
-        if (voxel.type == BLOCK_AIR)
-          continue;
-        if (material != 0 && voxel.type != material)
+        if (material == BLOCK_AIR ? !isOpaqueBlock(voxel.type) : voxel.type != material)
           continue;
 
         grids.xy[x + 1][y + 1] |= (1u << (z + 1));
@@ -75,7 +73,7 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
       {
         for (int j = 0; j < CHUNK_SIZE; j++)
         {
-          if (voxelAt(*neighbor, i, j).type != BLOCK_AIR)
+          if (isOpaqueBlock(voxelAt(*neighbor, i, j).type))
             borders.faces[face][i] |= static_cast<uint16_t>(1u << j);
         }
       }
@@ -303,7 +301,7 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
 {
   ChunkMesh mesh{};
 
-  BinaryGrids solid = getBinaryGrids(chunk, 0);
+  BinaryGrids solid = getBinaryGrids(chunk, BLOCK_AIR);
   applyBorders(solid, borders);
 
   std::array<BinaryGrids, BLOCK_TYPE_COUNT> occupancy{};

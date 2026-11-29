@@ -10,6 +10,9 @@ enum BlockTexture : uint32_t
   BLOCK_TEXTURE_DIRT = 1,
   BLOCK_TEXTURE_DIRT_GRASS = 2,
   BLOCK_TEXTURE_STONE = 3,
+  BLOCK_TEXTURE_OAK_LOG = 4,
+  BLOCK_TEXTURE_OAK_LOG_TOP = 5,
+  BLOCK_TEXTURE_OAK_LEAVES = 6,
   BLOCK_TEXTURE_COUNT
 };
 
@@ -18,6 +21,9 @@ constexpr std::array<const char *, BLOCK_TEXTURE_COUNT> BLOCK_TEXTURE_PATHS = {
     "textures/dirt.png",
     "textures/dirt_grass.png",
     "textures/stone.png",
+    "textures/oak_log.png",
+    "textures/oak_log_top.png",
+    "textures/oak_leaves.png",
 };
 
 enum BlockType : uint32_t
@@ -26,6 +32,8 @@ enum BlockType : uint32_t
   BLOCK_GRASS = 1,
   BLOCK_DIRT = 2,
   BLOCK_STONE = 3,
+  BLOCK_OAK_LOG = 4,
+  BLOCK_OAK_LEAVES = 5,
   BLOCK_TYPE_COUNT
 };
 
@@ -43,7 +51,14 @@ constexpr std::array<BlockFaceTextures, BLOCK_TYPE_COUNT> BLOCK_FACE_TEXTURES = 
     {BLOCK_TEXTURE_GRASS, BLOCK_TEXTURE_DIRT, BLOCK_TEXTURE_DIRT_GRASS},
     {BLOCK_TEXTURE_DIRT, BLOCK_TEXTURE_DIRT, BLOCK_TEXTURE_DIRT},
     {BLOCK_TEXTURE_STONE, BLOCK_TEXTURE_STONE, BLOCK_TEXTURE_STONE},
+    {BLOCK_TEXTURE_OAK_LOG_TOP, BLOCK_TEXTURE_OAK_LOG_TOP, BLOCK_TEXTURE_OAK_LOG},
+    {BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES},
 }};
+
+constexpr bool isOpaqueBlock(uint32_t type)
+{
+  return type != BLOCK_AIR && type != BLOCK_OAK_LEAVES;
+}
 
 constexpr BlockTexture DEFAULT_MESH_TEXTURE = BLOCK_TEXTURE_GRASS;
 
