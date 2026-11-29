@@ -44,6 +44,9 @@ constexpr float LOD_COVERAGE_RADIUS = lodSplitDistance(LOD_MAX_LEVEL + 1);
 constexpr float LOD_COVERAGE_WORLD_RADIUS = LOD_COVERAGE_RADIUS * CHUNK_SIZE * VOXEL_SIZE;
 constexpr float FOG_END = LOD_COVERAGE_WORLD_RADIUS * 0.9f;
 constexpr float FOG_START = FOG_END * 0.4f;
+constexpr float DETAIL_FADE_START = lodSplitDistance(2) * CHUNK_SIZE * VOXEL_SIZE;
+constexpr float DETAIL_FADE_END = lodSplitDistance(3) * CHUNK_SIZE * VOXEL_SIZE;
+constexpr int LOD_SMOOTH_NORMAL_MAX_LEVEL = 2;
 
 static_assert(lodSplitDistance(1) == LOD0_RADIUS);
 

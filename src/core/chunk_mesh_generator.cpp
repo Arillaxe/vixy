@@ -2,6 +2,52 @@
 #include <bit>
 #include <cassert>
 #include <core/block.hpp>
+#include <core/chunk_generator.hpp>
+
+namespace
+{
+  std::array<glm::ivec3, 4> quadCorners(Axis axis, bool positive, int slice, int row, int bit, int width, int height)
+  {
+    switch (axis)
+    {
+    case Axis::X:
+    {
+      int x = positive ? slice + 1 : slice;
+      return {{{x, row, bit}, {x, row, bit + height}, {x, row + width, bit}, {x, row + width, bit + height}}};
+    }
+
+    case Axis::Y:
+    {
+      int y = positive ? slice + 1 : slice;
+      return {{{row, y, bit}, {row + width, y, bit}, {row, y, bit + height}, {row + width, y, bit + height}}};
+    }
+
+    case Axis::Z:
+    default:
+    {
+      int z = positive ? slice + 1 : slice;
+      return {{{row, bit, z}, {row, bit + height, z}, {row + width, bit, z}, {row + width, bit + height, z}}};
+    }
+    }
+  }
+}
+
+glm::ivec2 terrainGradient(const Heightmap &heights, int cornerX, int cornerZ)
+{
+  const int h00 = heights.at(cornerX - 1, cornerZ - 1);
+  const int h10 = heights.at(cornerX, cornerZ - 1);
+  const int h01 = heights.at(cornerX - 1, cornerZ);
+  const int h11 = heights.at(cornerX, cornerZ);
+
+  return {h10 + h11 - h00 - h01, h01 + h11 - h00 - h10};
+}
+
+glm::vec3 smoothTerrainNormal(const Heightmap &heights, int cornerX, int cornerZ)
+{
+  const glm::vec2 gradient = glm::vec2(terrainGradient(heights, cornerX, cornerZ)) * 0.5f;
+
+  return glm::normalize(glm::vec3(-gradient.x, 1.0f, -gradient.y));
+}
 
 ChunkMeshGenerator::ChunkMeshGenerator(World &w) : world(w) {}
 
@@ -146,46 +192,11 @@ void ChunkMeshGenerator::emitQuad(
     int height,
     std::vector<ChunkVertex> &vertices,
     std::vector<uint32_t> &indices,
-    uint32_t material)
+    uint32_t material,
+    const Heightmap *smoothHeights)
 {
-  glm::ivec3 v0{}, v1{}, v2{}, v3{};
   const bool positive = axisDirection == AxisDirection::Positive;
-
-  switch (axis)
-  {
-  case Axis::X:
-  {
-    int x = positive ? slice + 1 : slice;
-
-    v0 = {x, row, bit};
-    v1 = {x, row, bit + height};
-    v2 = {x, row + width, bit};
-    v3 = {x, row + width, bit + height};
-    break;
-  }
-
-  case Axis::Y:
-  {
-    int y = positive ? slice + 1 : slice;
-
-    v0 = {row, y, bit};
-    v1 = {row + width, y, bit};
-    v2 = {row, y, bit + height};
-    v3 = {row + width, y, bit + height};
-    break;
-  }
-
-  case Axis::Z:
-  {
-    int z = positive ? slice + 1 : slice;
-
-    v0 = {row, bit, z};
-    v1 = {row, bit + height, z};
-    v2 = {row + width, bit, z};
-    v3 = {row + width, bit + height, z};
-    break;
-  }
-  }
+  const auto [v0, v1, v2, v3] = quadCorners(axis, positive, slice, row, bit, width, height);
 
   uint32_t face = static_cast<uint32_t>(axis) * 2 + (positive ? 0 : 1);
 
@@ -195,13 +206,21 @@ void ChunkMeshGenerator::emitQuad(
                        : positive      ? faces.top
                                        : faces.bottom;
 
+  if (axis != Axis::Y && faces.sideBelow != faces.side)
+    textureId = ChunkVertex::packTexture(textureId, faces.sideBelow + 1);
+
   uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
 
   auto pushVertex = [&](const glm::ivec3 &p)
   {
     assert(glm::all(glm::greaterThanEqual(p, glm::ivec3(0))) && glm::all(glm::lessThanEqual(p, glm::ivec3(CHUNK_SIZE))));
+    uint32_t data = ChunkVertex::pack(p.x, p.y, p.z, face);
+
+    if (smoothHeights)
+      data |= ChunkVertex::packNormal(smoothTerrainNormal(*smoothHeights, p.x, p.z));
+
     vertices.push_back({
-        ChunkVertex::pack(p.x, p.y, p.z, face),
+        data,
         textureId,
     });
   };
@@ -220,6 +239,60 @@ void ChunkMeshGenerator::emitQuad(
   {
     indices.insert(indices.end(), {baseVertex + 0, baseVertex + 1, baseVertex + 2,
                                    baseVertex + 1, baseVertex + 3, baseVertex + 2});
+  }
+}
+
+void ChunkMeshGenerator::emitSmoothFaces(
+    BinaryGrid &swizzledFaces,
+    Axis axis,
+    AxisDirection axisDirection,
+    std::vector<ChunkVertex> &vertices,
+    std::vector<uint32_t> &indices,
+    uint32_t material,
+    const Heightmap &heights,
+    int chunkBottom)
+{
+  const bool positive = axisDirection == AxisDirection::Positive;
+
+  if (axis == Axis::Y && !positive)
+    return;
+
+  for (int i = 0; i < CHUNK_SIZE; i++)
+  {
+    for (int j = 0; j < CHUNK_SIZE; j++)
+    {
+      uint32_t &row = swizzledFaces[i + 1][j + 1];
+      uint32_t remaining = row;
+
+      while (remaining)
+      {
+        const int bit = std::countr_zero(remaining);
+        remaining &= remaining - 1;
+
+        const auto corners = quadCorners(axis, positive, j, i, bit, 1, 1);
+        bool smooth = false;
+
+        if (axis == Axis::Y)
+        {
+          for (const glm::ivec3 &corner : corners)
+            smooth = smooth || terrainGradient(heights, corner.x, corner.z) != glm::ivec2(0);
+        }
+        else
+        {
+          const glm::ivec3 voxel = axis == Axis::X ? glm::ivec3(j, i, bit) : glm::ivec3(i, bit, j);
+          const glm::ivec3 offset = axis == Axis::X ? glm::ivec3(positive ? 1 : -1, 0, 0) : glm::ivec3(0, 0, positive ? 1 : -1);
+          const glm::ivec3 neighbour = voxel + offset;
+
+          smooth = chunkBottom + voxel.y > heights.at(neighbour.x, neighbour.z);
+        }
+
+        if (!smooth)
+          continue;
+
+        emitQuad(axis, axisDirection, j, i, bit, 1, 1, vertices, indices, material, &heights);
+        row &= ~(1u << bit);
+      }
+    }
   }
 }
 
@@ -266,7 +339,7 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk)
   return getChunkMesh(chunk, getWorldBorders(chunk));
 }
 
-ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &borders)
+ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &borders, const Heightmap *smoothHeights)
 {
   ChunkMesh mesh{};
 
@@ -300,6 +373,10 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
     {
       BinaryGrid axisFaces = getAxisFaces(occupancy[material].*plane, solid.*plane, axisDirection == AxisDirection::Positive);
       BinaryGrid axisFacesSwizzled = swizzleFaces(axisFaces);
+
+      if (smoothHeights && isTerrainBlock(material))
+        emitSmoothFaces(axisFacesSwizzled, axis, axisDirection, mesh.vertices, mesh.indices, material, *smoothHeights, chunk.pos.y * CHUNK_SIZE);
+
       greedyMeshFaces(axisFacesSwizzled, axis, axisDirection, mesh.vertices, mesh.indices, material);
     }
 

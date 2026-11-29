@@ -15,7 +15,9 @@ struct UniformBufferObject
   glm::vec3 fogColor;
   float fogStart;
   float fogEnd;
-  float padding[3];
+  float detailFadeStart;
+  float detailFadeEnd;
+  float padding;
 };
 
 static_assert(offsetof(UniformBufferObject, view) == 0);
@@ -25,6 +27,8 @@ static_assert(offsetof(UniformBufferObject, deltaTime) == 140);
 static_assert(offsetof(UniformBufferObject, fogColor) == 144);
 static_assert(offsetof(UniformBufferObject, fogStart) == 156);
 static_assert(offsetof(UniformBufferObject, fogEnd) == 160);
+static_assert(offsetof(UniformBufferObject, detailFadeStart) == 164);
+static_assert(offsetof(UniformBufferObject, detailFadeEnd) == 168);
 static_assert(sizeof(UniformBufferObject) == 176);
 
 #endif // UBO_HPP

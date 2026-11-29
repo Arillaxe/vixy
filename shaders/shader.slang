@@ -19,6 +19,8 @@ struct UniformBuffer {
     float3 fogColor;
     float fogStart;
     float fogEnd;
+    float detailFadeStart;
+    float detailFadeEnd;
 };
 ConstantBuffer<UniformBuffer> ubo;
 
@@ -27,7 +29,10 @@ struct VSOutput {
     float2 fragTexCoord;
     float4 color;
     float3 worldPos;
+    float bandY;
     nointerpolation uint32_t textureId;
+    nointerpolation uint32_t face;
+    nointerpolation float step;
 };
 
 struct PushConstants {
@@ -41,6 +46,15 @@ uniform Sampler2D textures[4096];
 static float3 sunDir = normalize(float3(0.5, 1.0, 0.3));
 
 static const float VOXEL_SIZE = 10.0;
+static const uint SMOOTH_NORMAL_BIT = 1u << 18;
+static const uint NORMAL_X_SHIFT = 19;
+static const uint NORMAL_Z_SHIFT = 25;
+static const uint NORMAL_MASK = 63;
+static const float NORMAL_MAX = 62.0;
+static const float BAND_EPSILON = 0.001;
+static const uint TEXTURE_MASK = 0xffff;
+static const uint BAND_TEXTURE_SHIFT = 16;
+static const float MAX_MIP_LEVEL = 16.0;
 
 static const float3 faceNormals[6] = {
     float3(1, 0, 0),
@@ -59,6 +73,12 @@ VSOutput vertMain(ChunkVSInput input) {
     float3 local = float3(data & 31, (data >> 5) & 31, (data >> 10) & 31);
     uint face = (data >> 15) & 7;
     float3 normal = faceNormals[face];
+
+    if ((data & SMOOTH_NORMAL_BIT) != 0) {
+        float nx = float((data >> NORMAL_X_SHIFT) & NORMAL_MASK) / NORMAL_MAX * 2.0 - 1.0;
+        float nz = float((data >> NORMAL_Z_SHIFT) & NORMAL_MASK) / NORMAL_MAX * 2.0 - 1.0;
+        normal = normalize(float3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.0)), nz));
+    }
 
     float3 worldPos = input.originScale.xyz + local * input.originScale.w;
     float3 voxel = worldPos / VOXEL_SIZE;
@@ -80,6 +100,9 @@ VSOutput vertMain(ChunkVSInput input) {
     output.fragTexCoord = uv;
     output.color = max(dot(normal, sunDir), 0.2);
     output.textureId = input.textureId;
+    output.bandY = local.y;
+    output.face = face;
+    output.step = input.originScale.w / VOXEL_SIZE;
 
     return output;
 }
@@ -95,19 +118,39 @@ VSOutput entityVertMain(VSInput input) {
     output.fragTexCoord = input.inTexCoord;
     output.color = max(dot(input.normal, sunDir), 0.2);
     output.textureId = input.textureId;
+    output.bandY = 0.0;
+    output.face = 2;
+    output.step = 1.0;
 
     return output;
 }
 
 [shader("fragment")]
 float4 fragMain(VSOutput vertIn) : SV_Target {
-    float4 texel = textures[NonUniformResourceIndex(vertIn.textureId)].Sample(vertIn.fragTexCoord);
+    uint textureId = vertIn.textureId & TEXTURE_MASK;
+    uint bandTexture = vertIn.textureId >> BAND_TEXTURE_SHIFT;
+
+    if (bandTexture != 0 && vertIn.step > 1.0 && vertIn.face != 2 && vertIn.face != 3) {
+        float bandY = vertIn.bandY - BAND_EPSILON;
+        float depthBelowTop = (floor(bandY) + 1.0 - bandY) * vertIn.step;
+
+        if (depthBelowTop >= 1.0 + BAND_EPSILON * vertIn.step)
+            textureId = bandTexture - 1;
+    }
+
+    Sampler2D tex = textures[NonUniformResourceIndex(textureId)];
+    float distance = length(vertIn.worldPos.xz - ubo.cameraPosition.xz);
+    float4 texel = tex.Sample(vertIn.fragTexCoord);
+    float detailFade = smoothstep(ubo.detailFadeStart, ubo.detailFadeEnd, distance);
+
+    if (detailFade > 0.0)
+        texel = lerp(texel, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL), detailFade);
 
     if (texel.a < 0.5)
         discard;
 
     float4 color = texel * vertIn.color;
-    float fog = smoothstep(ubo.fogStart, ubo.fogEnd, length(vertIn.worldPos.xz - ubo.cameraPosition.xz));
+    float fog = smoothstep(ubo.fogStart, ubo.fogEnd, distance);
 
     return float4(lerp(color.rgb, ubo.fogColor, fog), color.a);
 }

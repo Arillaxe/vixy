@@ -45,6 +45,8 @@ void GpuUbo::updateUniformBuffer(Camera &camera, uint32_t frameIndex)
   ubo.fogColor = SKY_COLOR;
   ubo.fogStart = FOG_START;
   ubo.fogEnd = FOG_END;
+  ubo.detailFadeStart = DETAIL_FADE_START;
+  ubo.detailFadeEnd = DETAIL_FADE_END;
 
   memcpy(static_cast<char *>(uniformBufferMapped) + frameStride * frameIndex, &ubo, sizeof(ubo));
 }
