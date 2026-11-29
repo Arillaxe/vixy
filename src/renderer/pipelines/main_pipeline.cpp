@@ -47,7 +47,7 @@ vk::raii::Pipeline MainPipeline::createPipeline()
       },
   }};
 
-  std::array<vk::VertexInputAttributeDescription, 3> attributes{{
+  std::array<vk::VertexInputAttributeDescription, 4> attributes{{
       {
           .location = 0,
           .binding = 0,
@@ -65,6 +65,12 @@ vk::raii::Pipeline MainPipeline::createPipeline()
           .binding = 1,
           .format = vk::Format::eR32G32B32A32Sfloat,
           .offset = offsetof(ChunkInstance, origin),
+      },
+      {
+          .location = 3,
+          .binding = 1,
+          .format = vk::Format::eR32Sfloat,
+          .offset = offsetof(ChunkInstance, dither),
       },
   }};
 

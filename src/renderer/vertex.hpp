@@ -80,8 +80,10 @@ struct ChunkInstance
 {
   glm::vec3 origin;
   float scale;
+  float dither;
+  float padding[3];
 };
 
-static_assert(sizeof(ChunkInstance) == 16 && offsetof(ChunkInstance, scale) == 12);
+static_assert(sizeof(ChunkInstance) == 32 && offsetof(ChunkInstance, scale) == 12 && offsetof(ChunkInstance, dither) == 16);
 
 #endif // VERTEX_HPP

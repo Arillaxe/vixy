@@ -253,10 +253,10 @@ void ChunkSystem::setVoxel(const glm::ivec3 &voxelPos, BlockType type)
       world.ensureChunk(neighborPos.x, neighborPos.y, neighborPos.z)->isEdited = true;
 
     if (Chunk *neighbor = world.getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
-      remeshChunk(*neighbor);
+      remeshChunk(*neighbor, false);
   }
 
-  remeshChunk(*chunk);
+  remeshChunk(*chunk, false);
 }
 
 void ChunkSystem::update()
@@ -369,7 +369,7 @@ void ChunkSystem::remeshColumns(const std::vector<glm::ivec2> &newColumns)
     processEdits();
 
     for (auto *chunk : world.getColumnChunks(column.x, column.y))
-      remeshChunk(*chunk);
+      remeshChunk(*chunk, true);
 
     if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
       flushUploads();
@@ -415,7 +415,7 @@ void ChunkSystem::loadCoarseCell(const LodCell &cell)
 
   if (cell.level >= LOD_HEIGHTFIELD_MIN_LEVEL)
   {
-    uploadMesh({cell.x, 0, cell.z, cell.level}, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step, glm::ivec2(cell.x, cell.z) * (CHUNK_SIZE * step)));
+    uploadMesh({cell.x, 0, cell.z, cell.level}, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step, glm::ivec2(cell.x, cell.z) * (CHUNK_SIZE * step)), true);
     coarseChunkYs.insert_or_assign(cell, std::vector<int>{0});
     return;
   }
@@ -429,7 +429,7 @@ void ChunkSystem::loadCoarseCell(const LodCell &cell)
   {
     Chunk chunk = generator.generateChunk(cell.x, y, cell.z, heightmap, step);
     placeTrees(chunk, trees, step);
-    uploadMesh({cell.x, y, cell.z, cell.level}, chunkMeshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y), smoothHeights));
+    uploadMesh({cell.x, y, cell.z, cell.level}, chunkMeshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y), smoothHeights), true);
   }
 
   coarseChunkYs.insert_or_assign(cell, std::move(chunkYs));
@@ -454,11 +454,11 @@ void ChunkSystem::unloadCell(const LodCell &cell)
         continue;
 
       for (auto *chunk : world.getColumnChunks(neighbor.x, neighbor.z))
-        remeshChunk(*chunk);
+        remeshChunk(*chunk, true);
     }
 
     for (const auto &key : keys)
-      unloadMesh(key);
+      unloadMesh(key, true);
 
     return;
   }
@@ -469,29 +469,29 @@ void ChunkSystem::unloadCell(const LodCell &cell)
     return;
 
   for (int y : it->second)
-    unloadMesh({cell.x, y, cell.z, cell.level});
+    unloadMesh({cell.x, y, cell.z, cell.level}, true);
 
   coarseChunkYs.erase(it);
 }
 
-void ChunkSystem::unloadMesh(const ChunkMeshKey &key)
+void ChunkSystem::unloadMesh(const ChunkMeshKey &key, bool fade)
 {
   if (meshAllocations.erase(key))
-    queueMessage(ChunkMeshUnload{key});
+    queueMessage(ChunkMeshUnload{key, fade});
 }
 
-void ChunkSystem::remeshChunk(Chunk &chunk)
+void ChunkSystem::remeshChunk(Chunk &chunk, bool fade)
 {
   chunk.isMeshed = true;
 
-  uploadMesh(makeChunkMeshKey(chunk.pos, 0), chunkMeshGenerator.getChunkMesh(chunk));
+  uploadMesh(makeChunkMeshKey(chunk.pos, 0), chunkMeshGenerator.getChunkMesh(chunk), fade);
 }
 
-void ChunkSystem::uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh)
+void ChunkSystem::uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh, bool fade)
 {
   if (mesh.vertices.empty() || mesh.indices.empty())
   {
-    unloadMesh(key);
+    unloadMesh(key, fade);
     return;
   }
 
@@ -502,5 +502,5 @@ void ChunkSystem::uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh)
   meshAllocation.key = key;
 
   meshAllocations.insert_or_assign(key, meshAllocation);
-  queueMessage(ChunkMeshLoad{meshAllocation});
+  queueMessage(ChunkMeshLoad{meshAllocation, fade});
 }

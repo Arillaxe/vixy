@@ -29,11 +29,13 @@ struct MeshAllocation
 struct ChunkMeshLoad
 {
   MeshAllocation allocation;
+  bool fade = false;
 };
 
 struct ChunkMeshUnload
 {
   ChunkMeshKey key;
+  bool fade = false;
 };
 
 using ChunkMeshMessage = std::variant<ChunkMeshLoad, ChunkMeshUnload>;

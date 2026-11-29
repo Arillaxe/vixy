@@ -17,6 +17,7 @@ static_assert(BLOCK_TEXTURE_COUNT <= MAX_TEXTURES);
 constexpr uint32_t MAX_CHUNK_SLOTS = 100000;
 constexpr uint32_t MAX_DRAW_COUNT = MAX_CHUNK_SLOTS * MAX_DRAWS_PER_CHUNK;
 constexpr uint32_t NO_SLOT = UINT32_MAX;
+constexpr float LOD_FADE_SECONDS = 0.6f;
 constexpr vk::DeviceSize MAX_DRAW_SIZE = sizeof(vk::DrawIndexedIndirectCommand) * MAX_DRAW_COUNT;
 constexpr vk::DeviceSize MAX_INSTANCE_SIZE = sizeof(ChunkInstance) * MAX_DRAW_COUNT;
 constexpr vk::DeviceSize CHUNK_TABLE_SIZE = sizeof(ChunkCullData) * MAX_CHUNK_SLOTS;
@@ -196,36 +197,66 @@ void Renderer::memoryBarrier(
 	commandBuffer.pipelineBarrier2(dependencyInfo);
 }
 
+void Renderer::releaseSlot(uint32_t slot, const MeshAllocation &allocation)
+{
+	if (slot != NO_SLOT)
+	{
+		dirtySlots[slot] = ChunkCullData{};
+		freeSlots.push_back(slot);
+	}
+
+	totalIndices -= allocation.indexCount;
+	unsubmittedFrees.push_back(allocation);
+}
+
 void Renderer::applyMeshMessages()
 {
 	meshQueueSize = meshQueue.getSize();
 
+	const auto now = std::chrono::steady_clock::now();
 	ChunkMeshMessage message;
 
 	while (meshQueue.tryPop(message))
 	{
-		ChunkMeshKey key = std::holds_alternative<ChunkMeshLoad>(message)
-													 ? std::get<ChunkMeshLoad>(message).allocation.key
-													 : std::get<ChunkMeshUnload>(message).key;
+		auto *load = std::get_if<ChunkMeshLoad>(&message);
+		auto *unload = std::get_if<ChunkMeshUnload>(&message);
+		ChunkMeshKey key = load ? load->allocation.key : unload->key;
 
 		auto it = chunkMeshesAllocations.find(key);
+		bool existed = it != chunkMeshesAllocations.end();
+		bool inheritFade = false;
+		auto inheritedStart = now;
 
-		if (it != chunkMeshesAllocations.end())
+		if (existed)
 		{
-			uint32_t slot = it->second.slot;
+			ChunkDrawEntry &entry = it->second;
 
-			if (slot != NO_SLOT)
+			if (unload && unload->fade && entry.slot != NO_SLOT)
 			{
-				dirtySlots[slot] = ChunkCullData{};
-				freeSlots.push_back(slot);
+				auto fadeStart = now;
+
+				if (entry.fadingIn)
+				{
+					float visible = std::min(std::chrono::duration<float>(now - entry.fadeStart).count() / LOD_FADE_SECONDS, 1.0f);
+					fadeStart = now - std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>((1.0f - visible) * LOD_FADE_SECONDS));
+				}
+
+				fadingOut.push_back(FadingOutEntry{
+						.allocation = entry.allocation,
+						.slot = entry.slot,
+						.cull = entry.cull,
+						.fadeStart = fadeStart,
+				});
+			}
+			else
+			{
+				releaseSlot(entry.slot, entry.allocation);
 			}
 
-			totalIndices -= it->second.allocation.indexCount;
-			unsubmittedFrees.push_back(it->second.allocation);
+			inheritFade = entry.fadingIn;
+			inheritedStart = entry.fadeStart;
 			chunkMeshesAllocations.erase(it);
 		}
-
-		auto *load = std::get_if<ChunkMeshLoad>(&message);
 
 		if (!load)
 			continue;
@@ -243,28 +274,88 @@ void Renderer::applyMeshMessages()
 			slot = slotCount++;
 		}
 
+		assert(allocation.vertexOffset % sizeof(ChunkVertex) == 0);
+		assert(allocation.indexOffset % sizeof(uint32_t) == 0);
+
+		float scale = static_cast<float>(VOXEL_SIZE * (1 << key.w));
+		glm::vec3 origin = glm::vec3(key) * (CHUNK_SIZE * scale);
+		bool hasRange = allocation.maxY > allocation.minY;
+		bool fadeIn = existed ? inheritFade : load->fade;
+
+		ChunkCullData cull{
+				.originScale = glm::vec4(origin, scale),
+				.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
+				.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
+				.faceIndexCounts = allocation.faceIndexCounts,
+				.minY = hasRange ? allocation.minY : origin.y,
+				.maxY = hasRange ? allocation.maxY : origin.y + CHUNK_SIZE * scale,
+				.dither = fadeIn ? 0.0f : 1.0f,
+		};
+
 		if (slot != NO_SLOT)
-		{
-			assert(allocation.vertexOffset % sizeof(ChunkVertex) == 0);
-			assert(allocation.indexOffset % sizeof(uint32_t) == 0);
+			dirtySlots[slot] = cull;
 
-			float scale = static_cast<float>(VOXEL_SIZE * (1 << key.w));
-			glm::vec3 origin = glm::vec3(key) * (CHUNK_SIZE * scale);
-			bool hasRange = allocation.maxY > allocation.minY;
-
-			dirtySlots[slot] = ChunkCullData{
-					.originScale = glm::vec4(origin, scale),
-					.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
-					.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
-					.faceIndexCounts = allocation.faceIndexCounts,
-					.minY = hasRange ? allocation.minY : origin.y,
-					.maxY = hasRange ? allocation.maxY : origin.y + CHUNK_SIZE * scale,
-			};
-		}
+		if (fadeIn && !existed)
+			fadingInKeys.push_back(key);
 
 		totalIndices += allocation.indexCount;
-		chunkMeshesAllocations.emplace(key, ChunkDrawEntry{.allocation = allocation, .slot = slot});
+		chunkMeshesAllocations.emplace(key, ChunkDrawEntry{
+				.allocation = allocation,
+				.slot = slot,
+				.cull = cull,
+				.fadeStart = existed && inheritFade ? inheritedStart : now,
+				.fadingIn = fadeIn,
+		});
 	}
+}
+
+void Renderer::updateFades()
+{
+	const auto now = std::chrono::steady_clock::now();
+
+	auto progress = [now](std::chrono::steady_clock::time_point start)
+	{
+		return std::chrono::duration<float>(now - start).count() / LOD_FADE_SECONDS;
+	};
+
+	auto advanceFadeIn = [&](const ChunkMeshKey &key)
+	{
+		auto it = chunkMeshesAllocations.find(key);
+
+		if (it == chunkMeshesAllocations.end() || !it->second.fadingIn)
+			return true;
+
+		ChunkDrawEntry &entry = it->second;
+		float t = progress(entry.fadeStart);
+		bool done = t >= 1.0f;
+
+		entry.cull.dither = done ? 1.0f : t;
+		entry.fadingIn = !done;
+
+		if (entry.slot != NO_SLOT)
+			dirtySlots[entry.slot] = entry.cull;
+
+		return done;
+	};
+
+	auto advanceFadeOut = [&](FadingOutEntry &entry)
+	{
+		float t = progress(entry.fadeStart);
+
+		if (t >= 1.0f)
+		{
+			releaseSlot(entry.slot, entry.allocation);
+			return true;
+		}
+
+		entry.cull.dither = t - 1.0f;
+		dirtySlots[entry.slot] = entry.cull;
+
+		return false;
+	};
+
+	std::erase_if(fadingInKeys, advanceFadeIn);
+	std::erase_if(fadingOut, advanceFadeOut);
 }
 
 void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
@@ -374,6 +465,7 @@ void Renderer::render()
 	commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queryPool, frameIndex * 2);
 
 	applyMeshMessages();
+	updateFades();
 	recordCulling(commandBuffer);
 
 	transitionImageLayout(

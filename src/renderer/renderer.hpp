@@ -22,6 +22,17 @@ struct ChunkDrawEntry
 {
   MeshAllocation allocation;
   uint32_t slot;
+  ChunkCullData cull;
+  std::chrono::steady_clock::time_point fadeStart;
+  bool fadingIn;
+};
+
+struct FadingOutEntry
+{
+  MeshAllocation allocation;
+  uint32_t slot;
+  ChunkCullData cull;
+  std::chrono::steady_clock::time_point fadeStart;
 };
 
 class Renderer
@@ -43,6 +54,8 @@ private:
   std::vector<uint32_t> freeSlots;
   uint32_t slotCount = 0;
   std::unordered_map<uint32_t, ChunkCullData> dirtySlots;
+  std::vector<ChunkMeshKey> fadingInKeys;
+  std::vector<FadingOutEntry> fadingOut;
   ThreadQueue<ChunkMeshMessage> &meshQueue;
   ThreadQueue<MeshAllocation> &freeQueue;
   std::array<std::vector<MeshAllocation>, MAX_FRAMES_IN_FLIGHT> pendingFrees;
@@ -82,6 +95,8 @@ private:
       vk::PipelineStageFlags2 dstStageMask,
       vk::ImageAspectFlags imageAspectFlags);
   void applyMeshMessages();
+  void updateFades();
+  void releaseSlot(uint32_t slot, const MeshAllocation &allocation);
   void recordCulling(vk::raii::CommandBuffer &commandBuffer);
   void memoryBarrier(
       vk::raii::CommandBuffer &commandBuffer,

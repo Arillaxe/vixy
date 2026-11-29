@@ -68,9 +68,9 @@ private:
   void processFrees();
   void applyEdit(const BlockEdit &edit);
   void setVoxel(const glm::ivec3 &voxelPos, BlockType type);
-  void remeshChunk(Chunk &chunk);
-  void uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh);
-  void unloadMesh(const ChunkMeshKey &key);
+  void remeshChunk(Chunk &chunk, bool fade);
+  void uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh, bool fade);
+  void unloadMesh(const ChunkMeshKey &key, bool fade);
   void loadCoarseCell(const LodCell &cell);
   void unloadCell(const LodCell &cell);
   void remeshColumns(const std::vector<glm::ivec2> &newColumns);

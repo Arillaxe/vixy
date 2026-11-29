@@ -16,7 +16,8 @@ struct ChunkCullData
   std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
   float minY;
   float maxY;
-  float padding[2];
+  float dither;
+  float padding;
 };
 
 static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, minY) == 48);

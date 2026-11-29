@@ -8,7 +8,13 @@ struct ChunkCullData {
     uint faceIndexCounts[FACE_COUNT];
     float minY;
     float maxY;
-    float2 padding;
+    float dither;
+    float padding;
+};
+
+struct ChunkInstance {
+    float4 originScale;
+    float4 extra;
 };
 
 struct DrawCommand {
@@ -33,7 +39,7 @@ CullPushConstants push;
 
 [[vk::binding(0, 0)]] StructuredBuffer<ChunkCullData> chunks;
 [[vk::binding(1, 0)]] RWStructuredBuffer<DrawCommand> commands;
-[[vk::binding(2, 0)]] RWStructuredBuffer<float4> instances;
+[[vk::binding(2, 0)]] RWStructuredBuffer<ChunkInstance> instances;
 [[vk::binding(3, 0)]] RWStructuredBuffer<uint> counts;
 
 bool isVisible(float3 aabbMin, float3 aabbMax) {
@@ -121,7 +127,10 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
         uint outputId = push.outputBase + drawId;
 
-        instances[outputId] = chunk.originScale;
+        ChunkInstance instance;
+        instance.originScale = chunk.originScale;
+        instance.extra = float4(chunk.dither, 0.0, 0.0, 0.0);
+        instances[outputId] = instance;
 
         DrawCommand command;
         command.indexCount = runCount[run];
