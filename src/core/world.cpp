@@ -31,7 +31,7 @@ void World::loadColumn(int x, int z)
   }
 
   Heightmap heightmap = chunkGenerator.getHeightmap(x, z);
-  std::vector<int> surfaceChunkYs = chunkGenerator.getRenderChunksYs(x, z, heightmap);
+  std::vector<int> surfaceChunkYs = chunkGenerator.getRenderChunksYs(heightmap);
 
   column.minSurfaceChunkY = surfaceChunkYs.front();
 
