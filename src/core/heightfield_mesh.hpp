@@ -22,10 +22,10 @@ struct HeightfieldCorner
   float height;
   float tint;
   bool rocky;
-  glm::vec3 normal;
 };
 
 HeightfieldCorner getHeightfieldCorner(const CoarseSurface &surface, int cornerX, int cornerZ, int step);
+float heightfieldQuadHeight(const CoarseSurface &surface, int quadX, int quadZ, int step);
 ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::ivec2 origin);
 
 #endif // HEIGHTFIELD_MESH_HPP

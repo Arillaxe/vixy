@@ -32,6 +32,24 @@ namespace
     return surface.height(cornerX, cornerZ) + tintAt(surface, cornerX, cornerZ, step) * FOREST_CANOPY_HEIGHT;
   }
 
+  struct HeightfieldWall
+  {
+    float bottom = 0.0f;
+    float top = 0.0f;
+    float exposed = 0.0f;
+    int facing = 0;
+    BlockType block = BLOCK_AIR;
+
+    bool operator==(const HeightfieldWall &other) const = default;
+  };
+
+  using WallLine = std::array<HeightfieldWall, CHUNK_SIZE>;
+
+  float snapQuadHeight(float h00, float h10, float h01, float h11)
+  {
+    return std::round((h00 + h10 + h01 + h11) * 0.25f);
+  }
+
   uint32_t hashQuad(int x, int z, int step)
   {
     uint32_t hash = static_cast<uint32_t>(x) * 0x8da6b343u ^ static_cast<uint32_t>(z) * 0xd8163841u ^ static_cast<uint32_t>(step) * 0xcb1ab31fu;
@@ -58,60 +76,74 @@ float impostorHeight(int step)
 
 HeightfieldCorner getHeightfieldCorner(const CoarseSurface &surface, int cornerX, int cornerZ, int step)
 {
-  const float dx = (displayHeight(surface, cornerX + 1, cornerZ, step) - displayHeight(surface, cornerX - 1, cornerZ, step)) / (2.0f * step);
-  const float dz = (displayHeight(surface, cornerX, cornerZ + 1, step) - displayHeight(surface, cornerX, cornerZ - 1, step)) / (2.0f * step);
-
   return {
       .height = displayHeight(surface, cornerX, cornerZ, step),
       .tint = tintAt(surface, cornerX, cornerZ, step),
       .rocky = isRocky(surface, cornerX, cornerZ, step),
-      .normal = glm::normalize(glm::vec3(-dx, 1.0f, -dz)),
   };
+}
+
+float heightfieldQuadHeight(const CoarseSurface &surface, int quadX, int quadZ, int step)
+{
+  return snapQuadHeight(
+      displayHeight(surface, quadX, quadZ, step),
+      displayHeight(surface, quadX + 1, quadZ, step),
+      displayHeight(surface, quadX, quadZ + 1, step),
+      displayHeight(surface, quadX + 1, quadZ + 1, step));
 }
 
 ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::ivec2 origin)
 {
-  constexpr int CORNERS = CHUNK_SIZE + 1;
+  constexpr int CORNERS = CHUNK_SIZE + 3;
+  constexpr int QUADS = CHUNK_SIZE + 2;
 
   std::array<HeightfieldCorner, CORNERS * CORNERS> corners;
 
-  for (int x = 0; x < CORNERS; ++x)
+  for (int x = -1; x <= CHUNK_SIZE + 1; ++x)
   {
-    for (int z = 0; z < CORNERS; ++z)
-      corners[x * CORNERS + z] = getHeightfieldCorner(surface, x, z, step);
+    for (int z = -1; z <= CHUNK_SIZE + 1; ++z)
+      corners[(x + 1) * CORNERS + (z + 1)] = getHeightfieldCorner(surface, x, z, step);
   }
 
   auto cornerAt = [&corners](int x, int z) -> const HeightfieldCorner &
   {
-    return corners[x * CORNERS + z];
+    return corners[(x + 1) * CORNERS + (z + 1)];
   };
 
-  auto quadTexture = [&](int x, int z)
+  std::array<float, QUADS * QUADS> quadHeights;
+
+  for (int x = -1; x <= CHUNK_SIZE; ++x)
+  {
+    for (int z = -1; z <= CHUNK_SIZE; ++z)
+      quadHeights[(x + 1) * QUADS + (z + 1)] = snapQuadHeight(cornerAt(x, z).height, cornerAt(x + 1, z).height, cornerAt(x, z + 1).height, cornerAt(x + 1, z + 1).height);
+  }
+
+  auto quadHeight = [&quadHeights](int x, int z)
+  {
+    return quadHeights[(x + 1) * QUADS + (z + 1)];
+  };
+
+  auto quadBlock = [&](int x, int z)
   {
     const int rockyCorners = cornerAt(x, z).rocky + cornerAt(x + 1, z).rocky + cornerAt(x, z + 1).rocky + cornerAt(x + 1, z + 1).rocky;
-    const BlockType block = rockyCorners >= 2 ? BLOCK_STONE : BLOCK_GRASS;
 
-    return static_cast<uint32_t>(BLOCK_FACE_TEXTURES[block].top);
+    return rockyCorners >= 2 ? BLOCK_STONE : BLOCK_GRASS;
   };
 
   ChunkMesh mesh{};
-  float minHeight = cornerAt(0, 0).height;
+  float minHeight = quadHeight(0, 0);
   float maxHeight = minHeight;
-
-  for (const HeightfieldCorner &corner : corners)
-  {
-    minHeight = std::min(minHeight, corner.height);
-    maxHeight = std::max(maxHeight, corner.height);
-  }
 
   const float skirtDepth = 2.0f * step + FOREST_CANOPY_HEIGHT;
 
-  auto pushVertex = [&](int x, int z, float height, const HeightfieldCorner &corner, uint32_t texture)
+  auto pushVertex = [&](glm::ivec2 corner, float height, uint32_t normalBits, uint32_t texture)
   {
-    const uint32_t data = ChunkVertex::pack(static_cast<uint32_t>(x), ChunkVertex::packTint(corner.tint), static_cast<uint32_t>(z), ChunkVertex::HEIGHTFIELD_FACE) |
-                          ChunkVertex::packNormal(corner.normal);
+    const uint32_t data = ChunkVertex::pack(static_cast<uint32_t>(corner.x), ChunkVertex::packTint(cornerAt(corner.x, corner.y).tint), static_cast<uint32_t>(corner.y), ChunkVertex::HEIGHTFIELD_FACE) |
+                          normalBits;
 
     mesh.vertices.push_back({data, ChunkVertex::packTexture(texture, ChunkVertex::packHeight(height))});
+    minHeight = std::min(minHeight, height);
+    maxHeight = std::max(maxHeight, height);
   };
 
   auto pushIndices = [&](bool flip)
@@ -128,35 +160,127 @@ ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::i
   {
     for (int z = 0; z < CHUNK_SIZE; ++z)
     {
-      const uint32_t texture = quadTexture(x, z);
+      const uint32_t texture = BLOCK_FACE_TEXTURES[quadBlock(x, z)].top;
+      const float height = quadHeight(x, z);
 
-      pushVertex(x, z, cornerAt(x, z).height, cornerAt(x, z), texture);
-      pushVertex(x + 1, z, cornerAt(x + 1, z).height, cornerAt(x + 1, z), texture);
-      pushVertex(x, z + 1, cornerAt(x, z + 1).height, cornerAt(x, z + 1), texture);
-      pushVertex(x + 1, z + 1, cornerAt(x + 1, z + 1).height, cornerAt(x + 1, z + 1), texture);
+      pushVertex({x, z}, height, 0, texture);
+      pushVertex({x + 1, z}, height, 0, texture);
+      pushVertex({x, z + 1}, height, 0, texture);
+      pushVertex({x + 1, z + 1}, height, 0, texture);
       pushIndices(false);
     }
   }
 
-  auto pushSkirt = [&](glm::ivec2 a, glm::ivec2 b, uint32_t texture, bool flip)
+  auto pushWall = [&](glm::ivec2 a, glm::ivec2 b, float bottom, float top, float exposed, glm::vec3 normal, BlockType block, bool flip)
   {
-    const HeightfieldCorner &cornerA = cornerAt(a.x, a.y);
-    const HeightfieldCorner &cornerB = cornerAt(b.x, b.y);
+    const BlockFaceTextures &textures = BLOCK_FACE_TEXTURES[block];
+    const uint32_t texture = exposed > 1.0f ? textures.sideBelow : textures.side;
+    const uint32_t normalBits = ChunkVertex::packNormal(normal);
 
-    pushVertex(a.x, a.y, cornerA.height - skirtDepth, cornerA, texture);
-    pushVertex(b.x, b.y, cornerB.height - skirtDepth, cornerB, texture);
-    pushVertex(a.x, a.y, cornerA.height, cornerA, texture);
-    pushVertex(b.x, b.y, cornerB.height, cornerB, texture);
+    pushVertex(a, bottom, normalBits, texture);
+    pushVertex(b, bottom, normalBits, texture);
+    pushVertex(a, top, normalBits, texture);
+    pushVertex(b, top, normalBits, texture);
     pushIndices(flip);
   };
 
-  for (int i = 0; i < CHUNK_SIZE; ++i)
+  auto pushWallLine = [&](const WallLine &walls, glm::ivec2 start, glm::ivec2 along, glm::vec3 axis, bool flipPositive)
   {
-    pushSkirt({0, i}, {0, i + 1}, quadTexture(0, i), true);
-    pushSkirt({CHUNK_SIZE, i}, {CHUNK_SIZE, i + 1}, quadTexture(CHUNK_SIZE - 1, i), false);
-    pushSkirt({i, 0}, {i + 1, 0}, quadTexture(i, 0), false);
-    pushSkirt({i, CHUNK_SIZE}, {i + 1, CHUNK_SIZE}, quadTexture(i, CHUNK_SIZE - 1), true);
+    int i = 0;
+
+    while (i < CHUNK_SIZE)
+    {
+      const HeightfieldWall &wall = walls[i];
+      int end = i + 1;
+
+      while (end < CHUNK_SIZE && walls[end] == wall)
+        ++end;
+
+      if (wall.facing != 0 && wall.top > wall.bottom)
+        pushWall(start + along * i, start + along * end, wall.bottom, wall.top, wall.exposed, axis * static_cast<float>(wall.facing), wall.block, wall.facing > 0 ? flipPositive : !flipPositive);
+
+      i = end;
+    }
+  };
+
+  auto stepWall = [&](glm::ivec2 low, glm::ivec2 high)
+  {
+    const float lowHeight = quadHeight(low.x, low.y);
+    const float highHeight = quadHeight(high.x, high.y);
+
+    if (lowHeight > highHeight)
+      return HeightfieldWall{highHeight, lowHeight, lowHeight - highHeight, 1, quadBlock(low.x, low.y)};
+    if (highHeight > lowHeight)
+      return HeightfieldWall{lowHeight, highHeight, highHeight - lowHeight, -1, quadBlock(high.x, high.y)};
+
+    return HeightfieldWall{};
+  };
+
+  auto skirtBottom = [&](glm::ivec2 firstCorner, glm::ivec2 along, glm::ivec2 firstInside, glm::ivec2 firstOutside)
+  {
+    float bottom = cornerAt(firstCorner.x, firstCorner.y).height - skirtDepth;
+
+    for (int i = 0; i < CHUNK_SIZE; ++i)
+    {
+      const glm::ivec2 corner = firstCorner + along * (i + 1);
+      const glm::ivec2 inside = firstInside + along * i;
+      const glm::ivec2 outside = firstOutside + along * i;
+
+      bottom = std::min({bottom, cornerAt(corner.x, corner.y).height - skirtDepth, quadHeight(inside.x, inside.y) - skirtDepth, quadHeight(outside.x, outside.y)});
+    }
+
+    return std::floor(bottom);
+  };
+
+  WallLine line;
+
+  for (int x = 1; x < CHUNK_SIZE; ++x)
+  {
+    for (int z = 0; z < CHUNK_SIZE; ++z)
+      line[z] = stepWall({x - 1, z}, {x, z});
+
+    pushWallLine(line, {x, 0}, {0, 1}, glm::vec3(1.0f, 0.0f, 0.0f), false);
   }
+
+  for (int z = 1; z < CHUNK_SIZE; ++z)
+  {
+    for (int x = 0; x < CHUNK_SIZE; ++x)
+      line[x] = stepWall({x, z - 1}, {x, z});
+
+    pushWallLine(line, {0, z}, {1, 0}, glm::vec3(0.0f, 0.0f, 1.0f), true);
+  }
+
+  const float westBottom = skirtBottom({0, 0}, {0, 1}, {0, 0}, {-1, 0});
+  const float eastBottom = skirtBottom({CHUNK_SIZE, 0}, {0, 1}, {CHUNK_SIZE - 1, 0}, {CHUNK_SIZE, 0});
+  const float southBottom = skirtBottom({0, 0}, {1, 0}, {0, 0}, {0, -1});
+  const float northBottom = skirtBottom({0, CHUNK_SIZE}, {1, 0}, {0, CHUNK_SIZE - 1}, {0, CHUNK_SIZE});
+
+  auto skirtWall = [&](float bottom, glm::ivec2 inside, glm::ivec2 outside, int facing)
+  {
+    const float top = quadHeight(inside.x, inside.y);
+
+    return HeightfieldWall{bottom, top, top - quadHeight(outside.x, outside.y), facing, quadBlock(inside.x, inside.y)};
+  };
+
+  for (int i = 0; i < CHUNK_SIZE; ++i)
+    line[i] = skirtWall(westBottom, {0, i}, {-1, i}, -1);
+
+  pushWallLine(line, {0, 0}, {0, 1}, glm::vec3(1.0f, 0.0f, 0.0f), false);
+
+  for (int i = 0; i < CHUNK_SIZE; ++i)
+    line[i] = skirtWall(eastBottom, {CHUNK_SIZE - 1, i}, {CHUNK_SIZE, i}, 1);
+
+  pushWallLine(line, {CHUNK_SIZE, 0}, {0, 1}, glm::vec3(1.0f, 0.0f, 0.0f), false);
+
+  for (int i = 0; i < CHUNK_SIZE; ++i)
+    line[i] = skirtWall(southBottom, {i, 0}, {i, -1}, -1);
+
+  pushWallLine(line, {0, 0}, {1, 0}, glm::vec3(0.0f, 0.0f, 1.0f), true);
+
+  for (int i = 0; i < CHUNK_SIZE; ++i)
+    line[i] = skirtWall(northBottom, {i, CHUNK_SIZE - 1}, {i, CHUNK_SIZE}, 1);
+
+  pushWallLine(line, {0, CHUNK_SIZE}, {1, 0}, glm::vec3(0.0f, 0.0f, 1.0f), true);
 
   if (step <= IMPOSTOR_MAX_STEP)
   {
@@ -172,7 +296,7 @@ ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::i
         const HeightfieldCorner &c01 = cornerAt(x, z + 1);
         const HeightfieldCorner &c11 = cornerAt(x + 1, z + 1);
 
-        if (quadTexture(x, z) != BLOCK_FACE_TEXTURES[BLOCK_GRASS].top)
+        if (quadBlock(x, z) != BLOCK_GRASS)
           continue;
 
         const float cover = (c00.tint + c10.tint + c01.tint + c11.tint) * 0.25f;
@@ -184,13 +308,7 @@ ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::i
 
         const uint32_t jitterX = (hash >> 16) & ChunkVertex::JITTER_MAX;
         const uint32_t jitterZ = (hash >> 22) & ChunkVertex::JITTER_MAX;
-        const float fx = IMPOSTOR_JITTER_MIN + IMPOSTOR_JITTER_RANGE * jitterX / ChunkVertex::JITTER_MAX;
-        const float fz = IMPOSTOR_JITTER_MIN + IMPOSTOR_JITTER_RANGE * jitterZ / ChunkVertex::JITTER_MAX;
-        const float ground = glm::mix(
-            glm::mix(surface.height(x, z), surface.height(x + 1, z), fx),
-            glm::mix(surface.height(x, z + 1), surface.height(x + 1, z + 1), fx),
-            fz) +
-                            cover * FOREST_CANOPY_HEIGHT * IMPOSTOR_CANOPY_LIFT;
+        const float ground = quadHeight(x, z) - cover * FOREST_CANOPY_HEIGHT * (1.0f - IMPOSTOR_CANOPY_LIFT);
         const uint32_t textureId = ChunkVertex::packTexture(BLOCK_TEXTURE_OAK_IMPOSTOR, ChunkVertex::packHeight(ground));
 
         maxHeight = std::max(maxHeight, ground + impostorHeight(step));
@@ -220,7 +338,7 @@ ChunkMesh generateHeightfieldMesh(const CoarseSurface &surface, int step, glm::i
   }
 
   mesh.faceIndexCounts[TOP_FACE] = static_cast<uint32_t>(mesh.indices.size());
-  mesh.minY = (minHeight - skirtDepth) * VOXEL_SIZE;
+  mesh.minY = minHeight * VOXEL_SIZE;
   mesh.maxY = (maxHeight + 1.0f) * VOXEL_SIZE;
 
   return mesh;
