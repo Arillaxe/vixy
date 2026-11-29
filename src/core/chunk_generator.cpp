@@ -228,71 +228,101 @@ BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
 
 void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
 {
+  assert(step >= 1);
+
   const glm::ivec3 origin = chunk.pos * CHUNK_SIZE;
-  const int offset = step / 2;
+  const int cellVolume = step * step * step;
 
-  auto toLocal = [&](int voxel, int chunkOrigin, int &local)
-  {
-    if (floorMod(voxel - offset, step) != 0)
-      return false;
-
-    local = floorDiv(voxel - offset, step) - chunkOrigin;
-
-    return local >= 0 && local < CHUNK_SIZE;
-  };
-
-  auto inChunk = [](const glm::ivec3 &local)
-  {
-    return glm::all(glm::greaterThanEqual(local, glm::ivec3(0))) && glm::all(glm::lessThan(local, glm::ivec3(CHUNK_SIZE)));
-  };
-
-  auto write = [&chunk](const glm::ivec3 &local, BlockType type)
+  auto write = [&chunk, step](const glm::ivec3 &local, BlockType type)
   {
     Voxel &voxel = chunk.getVoxel(local.x, local.y, local.z);
+    const BlockType winner = step == 1 ? BLOCK_OAK_LOG : BLOCK_OAK_LEAVES;
+    const BlockType loser = step == 1 ? BLOCK_OAK_LEAVES : BLOCK_OAK_LOG;
 
     if (voxel.type == BLOCK_AIR)
       ++chunk.voxelCount;
-    else if (!(type == BLOCK_OAK_LOG && voxel.type == BLOCK_OAK_LEAVES))
+    else if (!(type == winner && voxel.type == loser))
       return;
 
     voxel.type = static_cast<uint8_t>(type);
   };
 
+  auto covered = [cellVolume](int count)
+  {
+    return count * TREE_COARSE_COVERAGE_DIVISOR >= cellVolume;
+  };
+
+  std::vector<glm::ivec2> counts;
+
   for (const Tree &tree : trees)
   {
-    for (int x = tree.x - TREE_CANOPY_RADIUS; x <= tree.x + TREE_CANOPY_RADIUS; ++x)
+    const glm::ivec3 low = {tree.x - TREE_CANOPY_RADIUS, tree.y, tree.z - TREE_CANOPY_RADIUS};
+    const glm::ivec3 high = {tree.x + TREE_CANOPY_RADIUS, tree.top(), tree.z + TREE_CANOPY_RADIUS};
+    const glm::ivec3 firstCell = {floorDiv(low.x, step), floorDiv(low.y, step), floorDiv(low.z, step)};
+    const glm::ivec3 cellCount = glm::ivec3(floorDiv(high.x, step), floorDiv(high.y, step), floorDiv(high.z, step)) - firstCell + 1;
+
+    auto cellIndex = [&](const glm::ivec3 &cell)
     {
-      int localX;
+      const glm::ivec3 offset = cell - firstCell;
 
-      if (!toLocal(x, origin.x, localX))
-        continue;
+      return static_cast<size_t>((offset.x * cellCount.y + offset.y) * cellCount.z + offset.z);
+    };
 
-      for (int z = tree.z - TREE_CANOPY_RADIUS; z <= tree.z + TREE_CANOPY_RADIUS; ++z)
+    counts.assign(static_cast<size_t>(cellCount.x * cellCount.y * cellCount.z), glm::ivec2(0));
+
+    for (int x = low.x; x <= high.x; ++x)
+    {
+      for (int y = low.y; y <= high.y; ++y)
       {
-        int localZ;
-
-        if (!toLocal(z, origin.z, localZ))
-          continue;
-
-        for (int y = tree.y; y <= tree.top(); ++y)
+        for (int z = low.z; z <= high.z; ++z)
         {
-          int localY;
+          const BlockType type = getTreeBlock(tree, x, y, z);
 
-          if (!toLocal(y, origin.y, localY))
+          if (type == BLOCK_AIR)
             continue;
 
-          if (getTreeBlock(tree, x, y, z) == BLOCK_OAK_LEAVES)
-            write({localX, localY, localZ}, BLOCK_OAK_LEAVES);
+          glm::ivec2 &count = counts[cellIndex({floorDiv(x, step), floorDiv(y, step), floorDiv(z, step)})];
+
+          if (type == BLOCK_OAK_LEAVES)
+            ++count.x;
+          else
+            ++count.y;
         }
       }
     }
 
-    for (int y = tree.y; y <= tree.trunkTop(); ++y)
-    {
-      const glm::ivec3 local = glm::ivec3(floorDiv(tree.x, step), floorDiv(y, step), floorDiv(tree.z, step)) - origin;
+    bool anyLeaves = false;
+    size_t densest = 0;
 
-      if (inChunk(local))
-        write(local, BLOCK_OAK_LOG);
+    for (size_t i = 0; i < counts.size(); ++i)
+    {
+      anyLeaves = anyLeaves || covered(counts[i].x);
+
+      if (counts[i].x > counts[densest].x)
+        densest = i;
+    }
+
+    for (int cellX = 0; cellX < cellCount.x; ++cellX)
+    {
+      for (int cellY = 0; cellY < cellCount.y; ++cellY)
+      {
+        for (int cellZ = 0; cellZ < cellCount.z; ++cellZ)
+        {
+          const glm::ivec3 cell = firstCell + glm::ivec3(cellX, cellY, cellZ);
+          const glm::ivec3 local = cell - origin;
+
+          if (glm::any(glm::lessThan(local, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(local, glm::ivec3(CHUNK_SIZE))))
+            continue;
+
+          const size_t index = cellIndex(cell);
+          const glm::ivec2 &count = counts[index];
+
+          if (covered(count.x) || (!anyLeaves && index == densest && count.x > 0))
+            write(local, BLOCK_OAK_LEAVES);
+          else if (covered(count.y))
+            write(local, BLOCK_OAK_LOG);
+        }
+      }
     }
   }
 }
@@ -724,7 +754,7 @@ std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, c
   }
 
   for (const Tree &tree : trees)
-    highest = std::max(highest, floorDiv(tree.top() - step / 2, step));
+    highest = std::max(highest, floorDiv(tree.top(), step));
 
   std::vector<int> chunkYs;
 

@@ -121,38 +121,158 @@ TEST_CASE("trees never replace terrain and logs win over leaves")
   CHECK(chunk.getVoxel(15, tree.trunkTop(), 8).type == BLOCK_OAK_LOG);
 }
 
-TEST_CASE("coarse chunks sample leaves at the coarse voxel centres and keep the whole trunk")
+TEST_CASE("coarse chunks mark cells by leaf and trunk coverage with leaves winning")
 {
-  const int step = 2;
   const Tree &tree = TEST_TREE;
 
-  Chunk coarse = makeAirChunk({0, 0, 0});
-  placeTrees(coarse, {tree}, step);
-
-  for (int localX = 0; localX < CHUNK_SIZE; ++localX)
+  for (int step : {2, 4})
   {
-    for (int localY = 0; localY < CHUNK_SIZE; ++localY)
+    CAPTURE(step);
+
+    Chunk coarse = makeAirChunk({0, 0, 0});
+    placeTrees(coarse, {tree}, step);
+
+    const int cellVolume = step * step * step;
+    uint32_t solid = 0;
+    int leafCells = 0;
+
+    for (int localX = 0; localX < CHUNK_SIZE; ++localX)
     {
-      for (int localZ = 0; localZ < CHUNK_SIZE; ++localZ)
+      for (int localY = 0; localY < CHUNK_SIZE; ++localY)
       {
-        const int x = localX * step + step / 2;
-        const int y = localY * step + step / 2;
-        const int z = localZ * step + step / 2;
+        for (int localZ = 0; localZ < CHUNK_SIZE; ++localZ)
+        {
+          int leaves = 0;
+          int logs = 0;
 
-        const bool trunk = localX == floorDiv(tree.x, step) &&
-                           localZ == floorDiv(tree.z, step) &&
-                           localY >= floorDiv(tree.y, step) &&
-                           localY <= floorDiv(tree.trunkTop(), step);
+          for (int x = localX * step; x < (localX + 1) * step; ++x)
+          {
+            for (int y = localY * step; y < (localY + 1) * step; ++y)
+            {
+              for (int z = localZ * step; z < (localZ + 1) * step; ++z)
+              {
+                const BlockType type = getTreeBlock(tree, x, y, z);
+                leaves += type == BLOCK_OAK_LEAVES;
+                logs += type == BLOCK_OAK_LOG;
+              }
+            }
+          }
 
-        if (trunk)
-          CHECK(coarse.getVoxel(localX, localY, localZ).type == BLOCK_OAK_LOG);
-        else if (getTreeBlock(tree, x, y, z) == BLOCK_OAK_LEAVES)
-          CHECK(coarse.getVoxel(localX, localY, localZ).type == BLOCK_OAK_LEAVES);
-        else
-          CHECK(coarse.getVoxel(localX, localY, localZ).type == BLOCK_AIR);
+          BlockType expected = BLOCK_AIR;
+
+          if (leaves * TREE_COARSE_COVERAGE_DIVISOR >= cellVolume)
+            expected = BLOCK_OAK_LEAVES;
+          else if (logs * TREE_COARSE_COVERAGE_DIVISOR >= cellVolume)
+            expected = BLOCK_OAK_LOG;
+
+          const uint8_t actual = coarse.getVoxel(localX, localY, localZ).type;
+
+          CAPTURE(localX);
+          CAPTURE(localY);
+          CAPTURE(localZ);
+          CHECK(actual == expected);
+
+          solid += actual != BLOCK_AIR;
+          leafCells += actual == BLOCK_OAK_LEAVES;
+        }
+      }
+    }
+
+    CHECK(leafCells > 0);
+    CHECK(coarse.voxelCount == solid);
+  }
+}
+
+TEST_CASE("trunks disappear at step 4 and logs never replace coarse leaves")
+{
+  Tree tree = TEST_TREE;
+  tree.x = 9;
+  tree.z = 9;
+  tree.trunkHeight = 6;
+
+  Tree neighbour = tree;
+  neighbour.x = tree.x + 2;
+  neighbour.y = tree.y + 2;
+
+  for (int step : {2, 4})
+  {
+    CAPTURE(step);
+
+    Chunk single = makeAirChunk({0, 0, 0});
+    placeTrees(single, {neighbour}, step);
+
+    Chunk forward = makeAirChunk({0, 0, 0});
+    Chunk backward = makeAirChunk({0, 0, 0});
+    placeTrees(forward, {tree, neighbour}, step);
+    placeTrees(backward, {neighbour, tree}, step);
+
+    for (size_t i = 0; i < single.voxels.size(); ++i)
+    {
+      CHECK(forward.voxels[i].type == backward.voxels[i].type);
+
+      if (single.voxels[i].type == BLOCK_OAK_LEAVES)
+        CHECK(forward.voxels[i].type == BLOCK_OAK_LEAVES);
+
+      if (step == 4)
+        CHECK(forward.voxels[i].type != BLOCK_OAK_LOG);
+    }
+  }
+}
+
+TEST_CASE("a coarse tree keeps its densest leaf cell when no cell reaches the coverage threshold")
+{
+  const int step = 4;
+  int sparseLayouts = 0;
+
+  for (int offsetX = 0; offsetX < step; ++offsetX)
+  {
+    for (int offsetY = 0; offsetY < step; ++offsetY)
+    {
+      for (int offsetZ = 0; offsetZ < step; ++offsetZ)
+      {
+        Tree tree = TEST_TREE;
+        tree.x = 8 + offsetX;
+        tree.y = 4 + offsetY;
+        tree.z = 8 + offsetZ;
+        tree.trunkHeight = 4;
+        tree.canopyRadiusSquared = 5;
+
+        std::map<std::tuple<int, int, int>, int> leaves;
+
+        for (int x = tree.x - TREE_CANOPY_RADIUS; x <= tree.x + TREE_CANOPY_RADIUS; ++x)
+          for (int y = tree.y; y <= tree.top(); ++y)
+            for (int z = tree.z - TREE_CANOPY_RADIUS; z <= tree.z + TREE_CANOPY_RADIUS; ++z)
+              if (getTreeBlock(tree, x, y, z) == BLOCK_OAK_LEAVES)
+                ++leaves[{floorDiv(x, step), floorDiv(y, step), floorDiv(z, step)}];
+
+        int densest = 0;
+
+        for (const auto &[cell, count] : leaves)
+          densest = std::max(densest, count);
+
+        Chunk coarse = makeAirChunk({0, 0, 0});
+        placeTrees(coarse, {tree}, step);
+
+        int leafCells = 0;
+
+        for (const Voxel &voxel : coarse.voxels)
+          leafCells += voxel.type == BLOCK_OAK_LEAVES;
+
+        CAPTURE(offsetX);
+        CAPTURE(offsetY);
+        CAPTURE(offsetZ);
+        CHECK(leafCells >= 1);
+
+        if (densest * TREE_COARSE_COVERAGE_DIVISOR < step * step * step)
+        {
+          CHECK(leafCells == 1);
+          ++sparseLayouts;
+        }
       }
     }
   }
+
+  CHECK(sparseLayouts > 0);
 }
 
 TEST_CASE("render chunk range includes the tops of trees")
@@ -169,7 +289,7 @@ TEST_CASE("render chunk range includes the tops of trees")
   REQUIRE_FALSE(chunkYs.empty());
   CHECK(chunkYs.back() == floorDiv(tree.top(), CHUNK_SIZE));
   CHECK(generator.getRenderChunksYs(heightmap).back() == 0);
-  CHECK(generator.getRenderChunksYs(heightmap, {tree}, 2).back() == floorDiv(floorDiv(tree.top() - 1, 2), CHUNK_SIZE));
+  CHECK(generator.getRenderChunksYs(heightmap, {tree}, 2).back() == floorDiv(floorDiv(tree.top(), 2), CHUNK_SIZE));
 }
 
 TEST_CASE("tree placement is deterministic and stands on grass")

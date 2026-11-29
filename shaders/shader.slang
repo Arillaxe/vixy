@@ -40,6 +40,8 @@ uniform Sampler2D textures[4096];
 
 static float3 sunDir = normalize(float3(0.5, 1.0, 0.3));
 
+static const float VOXEL_SIZE = 10.0;
+
 static const float3 faceNormals[6] = {
     float3(1, 0, 0),
     float3(-1, 0, 0),
@@ -55,10 +57,23 @@ VSOutput vertMain(ChunkVSInput input) {
 
     uint data = input.data;
     float3 local = float3(data & 31, (data >> 5) & 31, (data >> 10) & 31);
-    float2 uv = float2((data >> 15) & 31, (data >> 20) & 31);
-    float3 normal = faceNormals[(data >> 25) & 7];
+    uint face = (data >> 15) & 7;
+    float3 normal = faceNormals[face];
 
     float3 worldPos = input.originScale.xyz + local * input.originScale.w;
+    float3 voxel = worldPos / VOXEL_SIZE;
+    float2 uv;
+
+    if (face == 0)
+        uv = float2(-voxel.z, -voxel.y);
+    else if (face == 1)
+        uv = float2(voxel.z, -voxel.y);
+    else if (face == 4)
+        uv = float2(voxel.x, -voxel.y);
+    else if (face == 5)
+        uv = float2(-voxel.x, -voxel.y);
+    else
+        uv = voxel.xz;
 
     output.pos = mul(ubo.proj, mul(ubo.view, float4(worldPos, 1)));
     output.worldPos = worldPos;

@@ -23,7 +23,8 @@ private:
       vk::AccessFlags2 dstAccessMask,
       vk::PipelineStageFlags2 srcStageMask,
       vk::PipelineStageFlags2 dstStageMask,
-      vk::ImageAspectFlags imageAspectFlags);
+      vk::ImageAspectFlags imageAspectFlags,
+      uint32_t mipLevels = 1);
 
 public:
   GpuResource(GpuContext &context, GpuCommand &command);
@@ -42,7 +43,7 @@ public:
       vk::ImageTiling tiling,
       vk::ImageUsageFlags usage);
   void copyBufferEx(vk::raii::Buffer &srcBuffer, vk::raii::Buffer &dstBuffer, vk::BufferCopy copyParams);
-  void uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, int width, int height);
+  void uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, const std::vector<vk::Extent2D> &mipExtents);
 
   vk::raii::DescriptorPool &getDescriptorPool() { return descriptorPool; }
   GpuContext &getContext() { return gpuContext; }
