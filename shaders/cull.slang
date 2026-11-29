@@ -6,7 +6,12 @@ struct ChunkCullData {
     uint firstIndex;
     int vertexOffset;
     uint faceIndexCounts[FACE_COUNT];
+    uint flags;
+    uint padding[3];
 };
+
+static const uint CHUNK_SKIP_OCCLUSION = 1;
+static const float DEPTH_EPSILON = 0.0001;
 
 struct DrawCommand {
     uint indexCount;
@@ -28,10 +33,20 @@ struct CullPushConstants {
 [[vk::push_constant]]
 CullPushConstants push;
 
-[[vk::binding(0, 0)]] StructuredBuffer<ChunkCullData> chunks;
+struct OcclusionData {
+    float4x4 viewProjection;
+    uint2 pyramidSize;
+    uint mipCount;
+    uint enabled;
+    float nearPlane;
+};
+
+[[vk::binding(0, 0)]] RWStructuredBuffer<ChunkCullData> chunks;
 [[vk::binding(1, 0)]] RWStructuredBuffer<DrawCommand> commands;
 [[vk::binding(2, 0)]] RWStructuredBuffer<float4> instances;
 [[vk::binding(3, 0)]] RWStructuredBuffer<uint> counts;
+[[vk::binding(4, 0)]] ConstantBuffer<OcclusionData> occlusion;
+[[vk::binding(5, 0)]] Texture2D<float> pyramid;
 
 bool isVisible(float3 aabbMin, float3 aabbMax) {
     for (uint i = 0; i < 6; i++) {
@@ -46,6 +61,63 @@ bool isVisible(float3 aabbMin, float3 aabbMax) {
     }
 
     return true;
+}
+
+bool isOccluded(float3 aabbMin, float3 aabbMax) {
+    if (occlusion.enabled == 0)
+        return false;
+
+    float2 uvMin = float2(1.0, 1.0);
+    float2 uvMax = float2(0.0, 0.0);
+    float nearestDepth = 0.0;
+
+    for (uint i = 0; i < 8; i++) {
+        float3 corner = float3(
+            (i & 1) != 0 ? aabbMax.x : aabbMin.x,
+            (i & 2) != 0 ? aabbMax.y : aabbMin.y,
+            (i & 4) != 0 ? aabbMax.z : aabbMin.z);
+        float4 clip = mul(occlusion.viewProjection, float4(corner, 1.0));
+
+        if (clip.w < occlusion.nearPlane)
+            return false;
+
+        float3 ndc = clip.xyz / clip.w;
+        float2 uv = ndc.xy * 0.5 + 0.5;
+
+        uvMin = min(uvMin, uv);
+        uvMax = max(uvMax, uv);
+        nearestDepth = max(nearestDepth, ndc.z);
+    }
+
+    if (any(uvMin < 0.0) || any(uvMax > 1.0))
+        return false;
+
+    int2 size = int2(occlusion.pyramidSize);
+    int2 pixelMin = min(int2(uvMin * float2(size)), size - 1);
+    int2 pixelMax = min(int2(uvMax * float2(size)), size - 1);
+    int span = max(pixelMax.x - pixelMin.x, pixelMax.y - pixelMin.y);
+    uint level = span > 1 ? uint(firstbithigh(uint(span))) : 0;
+    int2 texelMin;
+    int2 texelMax;
+
+    for (; level < occlusion.mipCount; level++) {
+        int2 levelSize = max(size >> level, int2(1, 1));
+        texelMin = min(pixelMin >> level, levelSize - 1);
+        texelMax = min(pixelMax >> level, levelSize - 1);
+
+        if (texelMax.x - texelMin.x <= 1 && texelMax.y - texelMin.y <= 1)
+            break;
+    }
+
+    if (level >= occlusion.mipCount)
+        return false;
+
+    int mip = int(level);
+    float farthestDepth = min(
+        min(pyramid.Load(int3(texelMin.x, texelMin.y, mip)), pyramid.Load(int3(texelMax.x, texelMin.y, mip))),
+        min(pyramid.Load(int3(texelMin.x, texelMax.y, mip)), pyramid.Load(int3(texelMax.x, texelMax.y, mip))));
+
+    return nearestDepth * (1.0 + DEPTH_EPSILON) < farthestDepth;
 }
 
 bool isFaceGroupVisible(uint face, float3 aabbMin, float3 aabbMax) {
@@ -71,6 +143,11 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
     float3 aabbMax = aabbMin + push.chunkExtent;
 
     if (!isVisible(aabbMin, aabbMax))
+        return;
+
+    bool skipOcclusion = (chunk.flags & CHUNK_SKIP_OCCLUSION) != 0;
+
+    if (!skipOcclusion && isOccluded(aabbMin, aabbMax))
         return;
 
     uint runFirst[MAX_DRAWS_PER_CHUNK];
@@ -107,6 +184,9 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
     uint drawBase;
     InterlockedAdd(counts[push.countIndex], runTotal, drawBase);
+
+    if (skipOcclusion && drawBase < push.maxDraws)
+        chunks[slot].flags = chunk.flags & ~CHUNK_SKIP_OCCLUSION;
 
     for (uint run = 0; run < runTotal; run++) {
         uint drawId = drawBase + run;

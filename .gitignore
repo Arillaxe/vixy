@@ -2,6 +2,7 @@ main.exe
 main-release.exe
 slang.spv
 cull.spv
+depth_pyramid.spv
 main
 build/
 build-release/

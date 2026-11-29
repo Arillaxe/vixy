@@ -32,6 +32,8 @@ private:
   vk::raii::DeviceMemory colorImageMemory;
   vk::raii::ImageView colorImageView;
 
+  uint32_t generation = 0;
+
   vk::SurfaceCapabilitiesKHR getCapabilities();
   vk::Extent2D getSwapExtent();
   vk::SurfaceFormatKHR findSurfaceFormat();
@@ -58,6 +60,7 @@ public:
   vk::raii::ImageView &getColorImageView() { return colorImageView; }
   vk::raii::Image &getColorImage() { return colorImage; }
   vk::raii::ImageView &getDepthImageView() { return depthImageView; }
+  uint32_t getGeneration() const { return generation; }
 };
 
 #endif // GPU_SWAPCHAIN_HPP

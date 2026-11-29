@@ -27,7 +27,7 @@ RELEASE_DIR    := build-release
 RELEASE_FLAGS  := -O2 -D NDEBUG
 
 SLANGC  := "$(VULKAN_SDK)/bin/slangc.exe"
-SHADERS := slang.spv cull.spv
+SHADERS := slang.spv cull.spv depth_pyramid.spv
 
 # Precompiled header. Each configuration builds its own .gch into its object
 # directory, which is put on the include path ahead of src/ so that the
@@ -107,6 +107,9 @@ slang.spv: shaders/shader.slang
 cull.spv: shaders/cull.slang
 	$(SLANGC) $< -target spirv -profile spirv_1_4 -emit-spirv-directly -fvk-use-entrypoint-name -entry cullMain -o $@
 
+depth_pyramid.spv: shaders/depth_pyramid.slang
+	$(SLANGC) $< -target spirv -profile spirv_1_4 -emit-spirv-directly -fvk-use-entrypoint-name -entry pyramidMain -o $@
+
 # src/pch.hpp.gch and src/pch.hpp.d are left over from older builds that put
 # the precompiled header next to its source; remove them too.
 # mingw32-make may run recipes through either a POSIX shell (e.g. w64devkit's
@@ -124,6 +127,7 @@ clean:
 	if exist "$(TEST_TARGET)" del /q "$(TEST_TARGET)"
 	if exist slang.spv del /q slang.spv
 	if exist cull.spv del /q cull.spv
+	if exist depth_pyramid.spv del /q depth_pyramid.spv
 	if exist src\pch.hpp.gch del /q src\pch.hpp.gch
 	if exist src\pch.hpp.d del /q src\pch.hpp.d
 endif

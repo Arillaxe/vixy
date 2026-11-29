@@ -5,6 +5,7 @@
 #include <iostream>
 #include <imgui/imgui_impl_vulkan.h>
 #include <renderer/texture.hpp>
+#include <renderer/depth_pyramid.hpp>
 
 GpuResource::GpuResource(GpuContext &context, GpuCommand &command)
     : gpuContext(context),
@@ -31,14 +32,18 @@ uint32_t GpuResource::findMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlag
 
 vk::raii::DescriptorPool GpuResource::createDescriptorPool()
 {
-  std::array<vk::DescriptorPoolSize, 5> poolSize{{
+  std::array<vk::DescriptorPoolSize, 6> poolSize{{
       {
           .type = vk::DescriptorType::eUniformBufferDynamic,
-          .descriptorCount = 1,
+          .descriptorCount = 2,
       },
       {
           .type = vk::DescriptorType::eSampledImage,
-          .descriptorCount = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE,
+          .descriptorCount = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE + 3,
+      },
+      {
+          .type = vk::DescriptorType::eStorageImage,
+          .descriptorCount = MAX_PYRAMID_LEVELS,
       },
       {
           .type = vk::DescriptorType::eSampler,

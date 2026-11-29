@@ -9,6 +9,7 @@
 #include <renderer/gpu/gpu_swapchain.hpp>
 #include <renderer/pipelines/main_pipeline.hpp>
 #include <renderer/pipelines/cull_pipeline.hpp>
+#include <renderer/depth_pyramid.hpp>
 #include <core/scene.hpp>
 #include <core/camera.hpp>
 #include <core/thread_queue.hpp>
@@ -37,6 +38,10 @@ private:
   vk::raii::CommandBuffers commandBuffers;
   MainPipeline mainPipeline;
   CullPipeline cullPipeline;
+  DepthPyramid depthPyramid;
+  uint32_t pyramidGeneration = UINT32_MAX;
+  bool occlusionHistoryValid = false;
+  glm::mat4 previousViewProjection{1.0f};
   Camera &camera;
   vk::raii::QueryPool queryPool;
   std::unordered_map<glm::ivec3, ChunkDrawEntry> chunkMeshesAllocations;
@@ -83,6 +88,8 @@ private:
       vk::ImageAspectFlags imageAspectFlags);
   void applyMeshMessages();
   void recordCulling(vk::raii::CommandBuffer &commandBuffer);
+  void updateDepthPyramid();
+  glm::mat4 currentViewProjection();
   void memoryBarrier(
       vk::raii::CommandBuffer &commandBuffer,
       vk::PipelineStageFlags2 srcStageMask,

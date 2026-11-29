@@ -17,7 +17,7 @@ GpuSwapchain::GpuSwapchain(GpuContext &context, Window &win, GpuResource &resour
       images(swapchain.getImages()),
       imageViews(createImageViews()),
       renderFinishedSemaphores(createRenderFinishedSemaphores()),
-      depthImage(resource.createImage(extent.width, extent.height, 1, gpuContext.getMsaaSamples(), findDepthFormat(), vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment)),
+      depthImage(resource.createImage(extent.width, extent.height, 1, gpuContext.getMsaaSamples(), findDepthFormat(), vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled)),
       depthImageMemory(resource.getImageMemory(depthImage, vk::MemoryPropertyFlagBits::eDeviceLocal)),
       depthImageView(resource.createImageView(depthImage, findDepthFormat(), vk::ImageAspectFlagBits::eDepth, 1)),
       colorImage(resource.createImage(extent.width, extent.height, 1, gpuContext.getMsaaSamples(), surfaceFormat.format, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment)),
@@ -142,7 +142,7 @@ vk::Format GpuSwapchain::findDepthFormat()
   return findSupportedFormat(
       {vk::Format::eD32Sfloat, vk::Format::eD32SfloatS8Uint, vk::Format::eD24UnormS8Uint},
       vk::ImageTiling::eOptimal,
-      vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+      vk::FormatFeatureFlagBits::eDepthStencilAttachment | vk::FormatFeatureFlagBits::eSampledImage);
 }
 
 vk::Format GpuSwapchain::findSupportedFormat(const std::vector<vk::Format> &candidates, vk::ImageTiling tiling, vk::FormatFeatureFlags features)
@@ -190,12 +190,14 @@ void GpuSwapchain::recreateSwapchain()
   renderFinishedSemaphores.clear();
   renderFinishedSemaphores = createRenderFinishedSemaphores();
 
-  depthImage = gpuResource.createImage(extent.width, extent.height, 1, gpuContext.getMsaaSamples(), findDepthFormat(), vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment);
+  depthImage = gpuResource.createImage(extent.width, extent.height, 1, gpuContext.getMsaaSamples(), findDepthFormat(), vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled);
   depthImageMemory = gpuResource.getImageMemory(depthImage, vk::MemoryPropertyFlagBits::eDeviceLocal);
   depthImageView = gpuResource.createImageView(depthImage, findDepthFormat(), vk::ImageAspectFlagBits::eDepth, 1);
   colorImage = gpuResource.createImage(extent.width, extent.height, 1, gpuContext.getMsaaSamples(), surfaceFormat.format, vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eTransientAttachment | vk::ImageUsageFlagBits::eColorAttachment);
   colorImageMemory = gpuResource.getImageMemory(colorImage, vk::MemoryPropertyFlagBits::eDeviceLocal);
   colorImageView = gpuResource.createImageView(colorImage, surfaceFormat.format, vk::ImageAspectFlagBits::eColor, 1);
+
+  generation++;
 }
 
 uint32_t GpuSwapchain::acquireNextImage(uint32_t frameIndex)

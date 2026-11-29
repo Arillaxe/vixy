@@ -14,9 +14,24 @@ struct ChunkCullData
   uint32_t firstIndex;
   int32_t vertexOffset;
   std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
+  uint32_t flags;
+  std::array<uint32_t, 3> padding;
 };
 
-static_assert(sizeof(ChunkCullData) == 48 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24);
+static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, flags) == 48);
+
+constexpr uint32_t CHUNK_SKIP_OCCLUSION = 1;
+
+struct CullOcclusionData
+{
+  glm::mat4 viewProjection;
+  glm::uvec2 pyramidSize;
+  uint32_t mipCount;
+  uint32_t enabled;
+  float nearPlane;
+};
+
+static_assert(offsetof(CullOcclusionData, pyramidSize) == 64 && offsetof(CullOcclusionData, mipCount) == 72 && offsetof(CullOcclusionData, nearPlane) == 80);
 
 struct CullPushConstants
 {
@@ -45,17 +60,24 @@ private:
   vk::raii::PipelineLayout pipelineLayout;
   vk::raii::Pipeline pipeline;
   vk::raii::DescriptorSet descriptorSet;
+  vk::DeviceSize occlusionStride;
+  vk::raii::Buffer occlusionBuffer;
+  vk::raii::DeviceMemory occlusionBufferMemory;
+  void *occlusionMapped;
 
   vk::raii::DescriptorSetLayout createDescriptorSetLayout();
   vk::raii::PipelineLayout createPipelineLayout();
   vk::raii::Pipeline createPipeline();
   vk::raii::DescriptorSet createDescriptorSet();
+  vk::DeviceSize computeOcclusionStride();
 
 public:
   CullPipeline(GpuContext &context, GpuResource &resource);
 
   void bindBuffers(vk::Buffer chunks, vk::Buffer commands, vk::Buffer instances, vk::Buffer counts);
-  void dispatch(vk::raii::CommandBuffer &commandBuffer, const CullPushConstants &pushConstants);
+  void bindPyramid(vk::ImageView pyramidView);
+  void updateOcclusion(const CullOcclusionData &data, uint32_t frameIndex);
+  void dispatch(vk::raii::CommandBuffer &commandBuffer, const CullPushConstants &pushConstants, uint32_t frameIndex);
 };
 
 #endif // CULL_PIPELINE_HPP

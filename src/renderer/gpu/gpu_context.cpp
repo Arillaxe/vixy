@@ -18,7 +18,7 @@ namespace
   vk::SampleCountFlagBits selectMsaaSamples(vk::raii::PhysicalDevice const &physicalDevice)
   {
     vk::PhysicalDeviceLimits limits = physicalDevice.getProperties().limits;
-    vk::SampleCountFlags counts = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    vk::SampleCountFlags counts = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts & limits.sampledImageDepthSampleCounts;
 
     if (counts & vk::SampleCountFlagBits::e4)
       return vk::SampleCountFlagBits::e4;
@@ -206,6 +206,7 @@ bool GpuContext::isDeviceSuitable(vk::raii::PhysicalDevice const &candidate)
       features.template get<vk::PhysicalDeviceFeatures2>().features.sampleRateShading &&
       features.template get<vk::PhysicalDeviceFeatures2>().features.multiDrawIndirect &&
       features.template get<vk::PhysicalDeviceFeatures2>().features.drawIndirectFirstInstance &&
+      features.template get<vk::PhysicalDeviceFeatures2>().features.shaderStorageImageArrayDynamicIndexing &&
       features.template get<vk::PhysicalDeviceVulkan11Features>().shaderDrawParameters &&
       features.template get<vk::PhysicalDeviceVulkan12Features>().drawIndirectCount &&
       features.template get<vk::PhysicalDeviceVulkan12Features>().shaderSampledImageArrayNonUniformIndexing &&
@@ -282,6 +283,7 @@ vk::raii::Device GpuContext::createDevice()
                .sampleRateShading = true,
                .multiDrawIndirect = true,
                .drawIndirectFirstInstance = true,
+               .shaderStorageImageArrayDynamicIndexing = true,
            }},
           {.shaderDrawParameters = true},
           {

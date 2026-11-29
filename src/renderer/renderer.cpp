@@ -33,6 +33,7 @@ Renderer::Renderer(Window &win, Scene &_scene, Camera &cam, ThreadQueue<ChunkMes
 			commandBuffers(gpuCommand.createCommandBuffers(MAX_FRAMES_IN_FLIGHT)),
 			mainPipeline(gpuContext, gpuSwapchain, gpuResource),
 			cullPipeline(gpuContext, gpuResource),
+			depthPyramid(gpuContext, gpuResource),
 			camera(cam),
 			queryPool(
 					gpuContext.getDevice(),
@@ -252,12 +253,36 @@ void Renderer::applyMeshMessages()
 					.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
 					.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
 					.faceIndexCounts = allocation.faceIndexCounts,
+					.flags = CHUNK_SKIP_OCCLUSION,
 			};
 		}
 
 		totalIndices += allocation.indexCount;
 		chunkMeshesAllocations.emplace(pos, ChunkDrawEntry{.allocation = allocation, .slot = slot});
 	}
+}
+
+glm::mat4 Renderer::currentViewProjection()
+{
+	float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
+	glm::mat4 projection = camera.projectionMatrix(aspectRatio);
+	projection[1][1] *= -1;
+
+	return projection * camera.viewMatrix();
+}
+
+void Renderer::updateDepthPyramid()
+{
+	if (pyramidGeneration == gpuSwapchain.getGeneration())
+		return;
+
+	gpuContext.waitIdle();
+
+	depthPyramid.recreate(gpuSwapchain.getExtent(), *gpuSwapchain.getDepthImageView());
+	cullPipeline.bindPyramid(depthPyramid.getView());
+
+	pyramidGeneration = gpuSwapchain.getGeneration();
+	occlusionHistoryValid = false;
 }
 
 void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
@@ -317,7 +342,19 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
 	for (uint32_t i = 0; i < 6; i++)
 		pushConstants.planes[i] = glm::vec4(planes[i].normal, planes[i].d);
 
-	cullPipeline.dispatch(commandBuffer, pushConstants);
+	vk::Extent2D pyramidExtent = depthPyramid.getExtent();
+
+	cullPipeline.updateOcclusion(
+			CullOcclusionData{
+					.viewProjection = previousViewProjection,
+					.pyramidSize = glm::uvec2(pyramidExtent.width, pyramidExtent.height),
+					.mipCount = depthPyramid.getMipCount(),
+					.enabled = occlusionHistoryValid ? 1u : 0u,
+					.nearPlane = camera.nearPlane,
+			},
+			frameIndex);
+
+	cullPipeline.dispatch(commandBuffer, pushConstants, frameIndex);
 
 	memoryBarrier(
 			commandBuffer,
@@ -357,6 +394,8 @@ void Renderer::render()
 	uint32_t imageIndex = gpuSwapchain.acquireNextImage(frameIndex);
 	auto &commandBuffer = commandBuffers[frameIndex];
 
+	updateDepthPyramid();
+
 	commandBuffer.reset();
 
 	auto &entities = scene.getEntities();
@@ -367,6 +406,7 @@ void Renderer::render()
 	commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, *queryPool, frameIndex * 2);
 
 	applyMeshMessages();
+	depthPyramid.prepare(commandBuffer);
 	recordCulling(commandBuffer);
 
 	transitionImageLayout(
@@ -398,7 +438,7 @@ void Renderer::render()
 			vk::ImageLayout::eDepthAttachmentOptimal,
 			vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
 			vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests | vk::PipelineStageFlagBits2::eComputeShader,
 			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 			vk::ImageAspectFlagBits::eDepth);
 
@@ -420,7 +460,7 @@ void Renderer::render()
 			.imageView = gpuSwapchain.getDepthImageView(),
 			.imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
 			.loadOp = vk::AttachmentLoadOp::eClear,
-			.storeOp = vk::AttachmentStoreOp::eDontCare,
+			.storeOp = vk::AttachmentStoreOp::eStore,
 			.clearValue = clearDepth,
 	};
 
@@ -518,6 +558,22 @@ void Renderer::render()
 			vk::PipelineStageFlagBits2::eColorAttachmentOutput,
 			vk::PipelineStageFlagBits2::eBottomOfPipe,
 			vk::ImageAspectFlagBits::eColor);
+
+	transitionImageLayout(
+			commandBuffer,
+			*gpuSwapchain.getDepthImage(),
+			vk::ImageLayout::eDepthAttachmentOptimal,
+			vk::ImageLayout::eShaderReadOnlyOptimal,
+			vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+			vk::AccessFlagBits2::eShaderSampledRead,
+			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+			vk::PipelineStageFlagBits2::eComputeShader,
+			vk::ImageAspectFlagBits::eDepth);
+
+	depthPyramid.build(commandBuffer);
+
+	previousViewProjection = currentViewProjection();
+	occlusionHistoryValid = true;
 
 	commandBuffer.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, *queryPool, frameIndex * 2 + 1);
 
