@@ -8,8 +8,8 @@
 #include <renderer/vertex.hpp>
 #include <renderer/gpu/gpu_resource.hpp>
 
-constexpr uint32_t VERTEX_BUFFER_SIZE = 64 * 1024 * 1024; // 64 MiB
-constexpr uint32_t INDEX_BUFFER_SIZE = 32 * 1024 * 1024;  // 32 MiB
+constexpr uint32_t VERTEX_BUFFER_SIZE = 128 * 1024 * 1024;
+constexpr uint32_t INDEX_BUFFER_SIZE = 64 * 1024 * 1024;
 constexpr uint32_t STAGING_BUFFER_SIZE = 16 * 1024 * 1024;
 
 struct MeshAllocation
