@@ -9,8 +9,6 @@ BinaryGrids ChunkMeshGenerator::getBinaryGrids(Chunk &chunk, uint32_t material)
 {
   BinaryGrids grids{};
 
-  const auto &chunkPos = chunk.pos;
-
   for (int x = 0; x < CHUNK_SIZE; x++)
   {
     for (int y = 0; y < CHUNK_SIZE; y++)
@@ -31,127 +29,73 @@ BinaryGrids ChunkMeshGenerator::getBinaryGrids(Chunk &chunk, uint32_t material)
     }
   }
 
-  if (Chunk *east = world.getChunk(chunkPos.x + 1, chunkPos.y, chunkPos.z))
-  {
-    for (int y = 0; y < CHUNK_SIZE; y++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-      {
-        if (east->getVoxel(0, y, z).type != BLOCK_AIR)
-          grids.yz[y + 1][z + 1] |= (1u << (CHUNK_SIZE + 1));
-      }
-    }
-  }
-  else if (world.isImplicitSolid(chunkPos.x + 1, chunkPos.y, chunkPos.z))
-  {
-    for (int y = 0; y < CHUNK_SIZE; y++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-        grids.yz[y + 1][z + 1] |= (1u << (CHUNK_SIZE + 1));
-    }
-  }
-
-  if (Chunk *west = world.getChunk(chunkPos.x - 1, chunkPos.y, chunkPos.z))
-  {
-    for (int y = 0; y < CHUNK_SIZE; y++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-      {
-        if (west->getVoxel(CHUNK_SIZE - 1, y, z).type != BLOCK_AIR)
-          grids.yz[y + 1][z + 1] |= (1u << (0));
-      }
-    }
-  }
-  else if (world.isImplicitSolid(chunkPos.x - 1, chunkPos.y, chunkPos.z))
-  {
-    for (int y = 0; y < CHUNK_SIZE; y++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-        grids.yz[y + 1][z + 1] |= (1u << (0));
-    }
-  }
-
-  if (Chunk *top = world.getChunk(chunkPos.x, chunkPos.y + 1, chunkPos.z))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-      {
-        if (top->getVoxel(x, 0, z).type != BLOCK_AIR)
-          grids.xz[x + 1][z + 1] |= (1u << (CHUNK_SIZE + 1));
-      }
-    }
-  }
-  else if (world.isImplicitSolid(chunkPos.x, chunkPos.y + 1, chunkPos.z))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-        grids.xz[x + 1][z + 1] |= (1u << (CHUNK_SIZE + 1));
-    }
-  }
-
-  if (Chunk *top = world.getChunk(chunkPos.x, chunkPos.y - 1, chunkPos.z))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-      {
-        if (top->getVoxel(x, CHUNK_SIZE - 1, z).type != BLOCK_AIR)
-          grids.xz[x + 1][z + 1] |= (1u << (0));
-      }
-    }
-  }
-  else if (world.isImplicitSolid(chunkPos.x, chunkPos.y - 1, chunkPos.z))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-        grids.xz[x + 1][z + 1] |= (1u << (0));
-    }
-  }
-
-  if (Chunk *north = world.getChunk(chunkPos.x, chunkPos.y, chunkPos.z + 1))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int y = 0; y < CHUNK_SIZE; y++)
-      {
-        if (north->getVoxel(x, y, 0).type != BLOCK_AIR)
-          grids.xy[x + 1][y + 1] |= (1u << (CHUNK_SIZE + 1));
-      }
-    }
-  }
-  else if (world.isImplicitSolid(chunkPos.x, chunkPos.y, chunkPos.z + 1))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int y = 0; y < CHUNK_SIZE; y++)
-        grids.xy[x + 1][y + 1] |= (1u << (CHUNK_SIZE + 1));
-    }
-  }
-
-  if (Chunk *south = world.getChunk(chunkPos.x, chunkPos.y, chunkPos.z - 1))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int y = 0; y < CHUNK_SIZE; y++)
-      {
-        if (south->getVoxel(x, y, CHUNK_SIZE - 1).type != BLOCK_AIR)
-          grids.xy[x + 1][y + 1] |= (1u << (0));
-      }
-    }
-  }
-  else if (world.isImplicitSolid(chunkPos.x, chunkPos.y, chunkPos.z - 1))
-  {
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int y = 0; y < CHUNK_SIZE; y++)
-        grids.xy[x + 1][y + 1] |= (1u << (0));
-    }
-  }
-
   return grids;
+}
+
+void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const ChunkBorders &borders)
+{
+  constexpr uint32_t high = 1u << (CHUNK_SIZE + 1);
+
+  for (int i = 0; i < CHUNK_SIZE; i++)
+  {
+    for (int j = 0; j < CHUNK_SIZE; j++)
+    {
+      const uint32_t bit = 1u << j;
+
+      if (borders.faces[FACE_POS_X][i] & bit)
+        grids.yz[i + 1][j + 1] |= high;
+      if (borders.faces[FACE_NEG_X][i] & bit)
+        grids.yz[i + 1][j + 1] |= 1u;
+      if (borders.faces[FACE_POS_Y][i] & bit)
+        grids.xz[i + 1][j + 1] |= high;
+      if (borders.faces[FACE_NEG_Y][i] & bit)
+        grids.xz[i + 1][j + 1] |= 1u;
+      if (borders.faces[FACE_POS_Z][i] & bit)
+        grids.xy[i + 1][j + 1] |= high;
+      if (borders.faces[FACE_NEG_Z][i] & bit)
+        grids.xy[i + 1][j + 1] |= 1u;
+    }
+  }
+}
+
+ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
+{
+  ChunkBorders borders{};
+
+  constexpr uint16_t fullRow = 0xffff;
+  const glm::ivec3 &pos = chunk.pos;
+
+  auto fillFace = [&](uint32_t face, glm::ivec3 offset, auto &&voxelAt)
+  {
+    const glm::ivec3 neighborPos = pos + offset;
+
+    if (Chunk *neighbor = world.getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
+    {
+      for (int i = 0; i < CHUNK_SIZE; i++)
+      {
+        for (int j = 0; j < CHUNK_SIZE; j++)
+        {
+          if (voxelAt(*neighbor, i, j).type != BLOCK_AIR)
+            borders.faces[face][i] |= static_cast<uint16_t>(1u << j);
+        }
+      }
+    }
+    else if (world.isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
+    {
+      borders.faces[face].fill(fullRow);
+    }
+  };
+
+  constexpr int last = CHUNK_SIZE - 1;
+
+  fillFace(FACE_POS_X, {1, 0, 0}, [](Chunk &c, int y, int z) -> Voxel & { return c.getVoxel(0, y, z); });
+  fillFace(FACE_NEG_X, {-1, 0, 0}, [](Chunk &c, int y, int z) -> Voxel & { return c.getVoxel(last, y, z); });
+  fillFace(FACE_POS_Y, {0, 1, 0}, [](Chunk &c, int x, int z) -> Voxel & { return c.getVoxel(x, 0, z); });
+  fillFace(FACE_NEG_Y, {0, -1, 0}, [](Chunk &c, int x, int z) -> Voxel & { return c.getVoxel(x, last, z); });
+  fillFace(FACE_POS_Z, {0, 0, 1}, [](Chunk &c, int x, int y) -> Voxel & { return c.getVoxel(x, y, 0); });
+  fillFace(FACE_NEG_Z, {0, 0, -1}, [](Chunk &c, int x, int y) -> Voxel & { return c.getVoxel(x, y, last); });
+
+  return borders;
 }
 
 BinaryGrid ChunkMeshGenerator::getAxisFaces(BinaryGrid &material, BinaryGrid &solid, bool positive)
@@ -352,9 +296,15 @@ void ChunkMeshGenerator::greedyMeshFaces(
 
 ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk)
 {
+  return getChunkMesh(chunk, getWorldBorders(chunk));
+}
+
+ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &borders)
+{
   ChunkMesh mesh{};
 
   BinaryGrids solid = getBinaryGrids(chunk, 0);
+  applyBorders(solid, borders);
 
   std::array<BinaryGrids, BLOCK_TYPE_COUNT> occupancy{};
 

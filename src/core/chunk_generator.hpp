@@ -50,8 +50,9 @@ public:
 
   int getWorldHeight(int x, int z);
   Heightmap getHeightmap(int x, int z);
+  Heightmap getCoarseHeightmap(int cellX, int cellZ, int step);
   std::vector<int> getRenderChunksYs(const Heightmap &heightmap);
-  Chunk generateChunk(int x, int y, int z, const Heightmap &heightmap);
+  Chunk generateChunk(int x, int y, int z, const Heightmap &heightmap, int step = 1);
 };
 
 #endif // CHUNK_GENERATOR_HPP

@@ -20,6 +20,23 @@ enum AxisDirection
   Negative
 };
 
+enum ChunkFace : uint32_t
+{
+  FACE_POS_X = 0,
+  FACE_NEG_X = 1,
+  FACE_POS_Y = 2,
+  FACE_NEG_Y = 3,
+  FACE_POS_Z = 4,
+  FACE_NEG_Z = 5,
+};
+
+using BorderFace = std::array<uint16_t, CHUNK_SIZE>;
+
+struct ChunkBorders
+{
+  std::array<BorderFace, CHUNK_FACE_COUNT> faces{};
+};
+
 struct BinaryGrids
 {
   BinaryGrid xy{};
@@ -31,7 +48,9 @@ class ChunkMeshGenerator
 {
   World &world;
 
-  BinaryGrids getBinaryGrids(Chunk &chunk, uint32_t material); // material 0 = any solid
+  BinaryGrids getBinaryGrids(Chunk &chunk, uint32_t material);
+  void applyBorders(BinaryGrids &grids, const ChunkBorders &borders);
+  ChunkBorders getWorldBorders(const Chunk &chunk);
   BinaryGrid getAxisFaces(BinaryGrid &material, BinaryGrid &solid, bool positive);
   BinaryGrid swizzleFaces(BinaryGrid &axisFaces);
   void emitQuad(
@@ -57,6 +76,7 @@ public:
   ChunkMeshGenerator(World &w);
 
   ChunkMesh getChunkMesh(Chunk &chunk);
+  ChunkMesh getChunkMesh(Chunk &chunk, const ChunkBorders &borders);
 };
 
 #endif // CHUNK_MESH_GENERATOR_HPP

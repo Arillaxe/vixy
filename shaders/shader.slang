@@ -16,6 +16,9 @@ struct UniformBuffer {
     float4x4 proj;
     float3 cameraPosition;
     float deltaTime;
+    float3 fogColor;
+    float fogStart;
+    float fogEnd;
 };
 ConstantBuffer<UniformBuffer> ubo;
 
@@ -23,6 +26,7 @@ struct VSOutput {
     float4 pos : SV_Position;
     float2 fragTexCoord;
     float4 color;
+    float3 worldPos;
     nointerpolation uint32_t textureId;
 };
 
@@ -57,6 +61,7 @@ VSOutput vertMain(ChunkVSInput input) {
     float3 worldPos = input.originScale.xyz + local * input.originScale.w;
 
     output.pos = mul(ubo.proj, mul(ubo.view, float4(worldPos, 1)));
+    output.worldPos = worldPos;
     output.fragTexCoord = uv;
     output.color = max(dot(normal, sunDir), 0.2);
     output.textureId = input.textureId;
@@ -68,7 +73,10 @@ VSOutput vertMain(ChunkVSInput input) {
 VSOutput entityVertMain(VSInput input) {
     VSOutput output;
 
-    output.pos = mul(ubo.proj, mul(ubo.view, mul(push.model, float4(input.inPosition, 1))));
+    float4 worldPos = mul(push.model, float4(input.inPosition, 1));
+
+    output.pos = mul(ubo.proj, mul(ubo.view, worldPos));
+    output.worldPos = worldPos.xyz;
     output.fragTexCoord = input.inTexCoord;
     output.color = max(dot(input.normal, sunDir), 0.2);
     output.textureId = input.textureId;
@@ -78,5 +86,8 @@ VSOutput entityVertMain(VSInput input) {
 
 [shader("fragment")]
 float4 fragMain(VSOutput vertIn) : SV_Target {
-    return textures[NonUniformResourceIndex(vertIn.textureId)].Sample(vertIn.fragTexCoord) * vertIn.color;
+    float4 color = textures[NonUniformResourceIndex(vertIn.textureId)].Sample(vertIn.fragTexCoord) * vertIn.color;
+    float fog = smoothstep(ubo.fogStart, ubo.fogEnd, length(vertIn.worldPos.xz - ubo.cameraPosition.xz));
+
+    return float4(lerp(color.rgb, ubo.fogColor, fog), color.a);
 }

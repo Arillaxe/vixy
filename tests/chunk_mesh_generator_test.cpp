@@ -4,16 +4,6 @@
 
 namespace
 {
-enum Face : uint32_t
-{
-  FACE_POS_X = 0,
-  FACE_NEG_X = 1,
-  FACE_POS_Y = 2,
-  FACE_NEG_Y = 3,
-  FACE_POS_Z = 4,
-  FACE_NEG_Z = 5,
-};
-
 struct DecodedVertex
 {
   glm::ivec3 position;
@@ -404,4 +394,45 @@ TEST_CASE("a chunk's mesh does not depend on its world position")
     CHECK(atOrigin.vertices[i].textureId == elsewhere.vertices[i].textureId);
   }
   CHECK(atOrigin.indices == elsewhere.indices);
+}
+
+TEST_CASE("explicit borders replace world neighbours")
+{
+  World world(0);
+  world.getChunks()[{1, 0, 0}].voxels.fill(Voxel{BLOCK_DIRT});
+  Chunk chunk{};
+  chunk.pos = {0, 0, 0};
+  fillChunk(chunk, BLOCK_DIRT);
+  ChunkMeshGenerator generator(world);
+
+  SUBCASE("air borders expose every face")
+  {
+    std::vector<Quad> quads = getQuads(generator.getChunkMesh(chunk, ChunkBorders{}));
+
+    for (uint32_t face = 0; face < CHUNK_FACE_COUNT; face++)
+      CHECK(faceArea(quads, face) == CHUNK_SIZE * CHUNK_SIZE);
+  }
+
+  SUBCASE("solid borders cull every face")
+  {
+    ChunkBorders borders{};
+
+    for (auto &face : borders.faces)
+      face.fill(0xffff);
+
+    CHECK(generator.getChunkMesh(chunk, borders).vertices.empty());
+  }
+
+  SUBCASE("a border bit culls only the face it touches")
+  {
+    ChunkBorders borders{};
+    borders.faces[FACE_POS_Y][3] = static_cast<uint16_t>(1u << 5);
+    borders.faces[FACE_NEG_X][7] = static_cast<uint16_t>(1u << 2);
+
+    std::vector<Quad> quads = getQuads(generator.getChunkMesh(chunk, borders));
+
+    CHECK(faceArea(quads, FACE_POS_Y) == CHUNK_SIZE * CHUNK_SIZE - 1);
+    CHECK(faceArea(quads, FACE_NEG_X) == CHUNK_SIZE * CHUNK_SIZE - 1);
+    CHECK(faceArea(quads, FACE_POS_X) == CHUNK_SIZE * CHUNK_SIZE);
+  }
 }

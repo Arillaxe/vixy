@@ -6,13 +6,21 @@
 #include <core/block.hpp>
 #include <core/chunk_mesh.hpp>
 #include <core/raycast.hpp>
-#include <iostream>
+#include <algorithm>
 
 namespace
 {
-  constexpr int VIEW_DISTANCE = 24;
-  constexpr int LOAD_DISTANCE = VIEW_DISTANCE + 1;
   constexpr auto UPLOAD_FLUSH_INTERVAL = std::chrono::milliseconds(16);
+  constexpr auto UPDATE_BUDGET = std::chrono::milliseconds(25);
+  constexpr auto COLUMN_BUDGET = std::chrono::milliseconds(15);
+  constexpr float CHUNK_WORLD_SIZE = CHUNK_SIZE * VOXEL_SIZE;
+
+  constexpr std::array<glm::ivec2, 4> COLUMN_NEIGHBOR_OFFSETS = {{
+      {1, 0},
+      {-1, 0},
+      {0, 1},
+      {0, -1},
+  }};
 
   constexpr std::array<glm::ivec3, 6> NEIGHBOR_OFFSETS = {{
       {1, 0, 0},
@@ -22,6 +30,30 @@ namespace
       {0, 0, 1},
       {0, 0, -1},
   }};
+
+  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY)
+  {
+    ChunkBorders borders{};
+
+    const int above = (chunkY + 1) * CHUNK_SIZE;
+    const int below = chunkY * CHUNK_SIZE - 1;
+
+    for (int x = 0; x < CHUNK_SIZE; x++)
+    {
+      for (int z = 0; z < CHUNK_SIZE; z++)
+      {
+        const int height = heightmap.at(x, z);
+        const uint16_t bit = static_cast<uint16_t>(1u << z);
+
+        if (above <= height)
+          borders.faces[FACE_POS_Y][x] |= bit;
+        if (below <= height)
+          borders.faces[FACE_NEG_Y][x] |= bit;
+      }
+    }
+
+    return borders;
+  }
 } // namespace
 
 ChunkSystem::ChunkSystem(GpuResource &resource, glm::vec3 initialViewerPosition, World &w, ThreadQueue<ChunkMeshMessage> &mQueue, ThreadQueue<MeshAllocation> &fQueue, std::pair<vk::raii::Buffer &, vk::raii::Buffer &> b)
@@ -226,127 +258,229 @@ void ChunkSystem::setVoxel(const glm::ivec3 &voxelPos, BlockType type)
   remeshChunk(*chunk);
 }
 
-std::unordered_set<glm::ivec2> ChunkSystem::getChunksAround(glm::vec3 &position)
-{
-  constexpr int chunkWorldSize = CHUNK_SIZE * VOXEL_SIZE;
-
-  std::unordered_set<glm::ivec2> coords;
-
-  int centerX = floorDiv((int)position.x, chunkWorldSize);
-  int centerZ = floorDiv((int)position.z, chunkWorldSize);
-
-  for (int cx = centerX - LOAD_DISTANCE; cx <= centerX + LOAD_DISTANCE; cx++)
-  {
-    for (int cz = centerZ - LOAD_DISTANCE; cz <= centerZ + LOAD_DISTANCE; cz++)
-    {
-      int dx = cx - centerX;
-      int dz = cz - centerZ;
-
-      if (dx * dx + dz * dz <= LOAD_DISTANCE * LOAD_DISTANCE)
-      {
-        coords.emplace(glm::ivec2{cx, cz});
-      }
-    }
-  }
-
-  return coords;
-}
-
 void ChunkSystem::update()
 {
   processFrees();
 
-  glm::vec3 cameraPosition = getViewerPosition();
+  const glm::vec3 position = getViewerPosition();
+  const glm::vec2 viewer{position.x / CHUNK_WORLD_SIZE, position.z / CHUNK_WORLD_SIZE};
 
-  auto desiredChunks = getChunksAround(cameraPosition);
+  const auto desiredCells = lodQuadtree.update(viewer);
 
-  std::unordered_set<glm::ivec2> dirtyChunks;
+  std::unordered_map<LodCell, std::vector<LodCell>> staleByRoot;
 
-  for (auto &coord : desiredChunks)
+  for (const auto &cell : loadedCells)
   {
-    if (loadedChunks.contains(coord))
-      continue;
-
-    // A full pass over every column is slow, so apply pending block edits
-    // between columns instead of making them wait for the whole pass.
-    processEdits();
-
-    world.loadColumn(coord.x, coord.y);
-
-    // mark neighboruing chunks as dirty
-
-    std::array<glm::ivec2, 4> offs = {{
-        {1, 0},
-        {-1, 0},
-        {0, 1},
-        {0, -1},
-    }};
-
-    for (auto &offset : offs)
-    {
-      dirtyChunks.emplace(coord + offset);
-    }
+    if (!desiredCells.contains(cell))
+      staleByRoot[lodRootCell(cell)].push_back(cell);
   }
 
-  for (auto &coord : desiredChunks)
+  auto replacesStale = [&staleByRoot](const LodCell &cell)
   {
-    if (loadedChunks.contains(coord) && !dirtyChunks.contains(coord))
+    auto it = staleByRoot.find(lodRootCell(cell));
+
+    return it != staleByRoot.end() &&
+           std::any_of(it->second.begin(), it->second.end(), [&cell](const LodCell &other)
+                       { return lodCellsOverlap(cell, other); });
+  };
+
+  struct MissingCell
+  {
+    int priority;
+    float distance;
+    LodCell cell;
+  };
+
+  std::vector<MissingCell> missing;
+
+  for (const auto &cell : desiredCells)
+  {
+    if (loadedCells.contains(cell))
+      continue;
+
+    const int priority = cell.level == 0 ? 0 : replacesStale(cell) ? 1 : 2;
+    missing.push_back({priority, lodCellDistance(cell, viewer), cell});
+  }
+
+  std::sort(missing.begin(), missing.end(), [](const MissingCell &a, const MissingCell &b)
+            {
+              if (a.priority != b.priority)
+                return a.priority < b.priority;
+              return a.distance < b.distance; });
+
+  const auto start = std::chrono::steady_clock::now();
+  const auto columnDeadline = start + COLUMN_BUDGET;
+  const auto deadline = start + UPDATE_BUDGET;
+  std::vector<glm::ivec2> newColumns;
+
+  for (const auto &entry : missing)
+  {
+    const auto now = std::chrono::steady_clock::now();
+
+    if (now >= deadline)
+      break;
+
+    if (entry.cell.level == 0 && now >= columnDeadline)
       continue;
 
     processEdits();
 
-    auto yChunks = world.getColumnChunks(coord.x, coord.y);
+    const LodCell &cell = entry.cell;
 
-    for (auto *chunk : yChunks)
+    if (cell.level == 0)
     {
-      if (!chunk->isMeshed || dirtyChunks.contains(coord))
-      {
-        remeshChunk(*chunk);
-      }
+      world.loadColumn(cell.x, cell.z);
+      newColumns.push_back({cell.x, cell.z});
+    }
+    else
+    {
+      loadCoarseCell(cell);
     }
 
-    dirtyChunks.erase(coord);
-
-    loadedChunks.emplace(coord);
+    loadedCells.insert(cell);
 
     if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
       flushUploads();
   }
 
-  for (auto &coord : loadedChunks)
+  remeshColumns(newColumns);
+  unloadStaleCells(desiredCells);
+  flushUploads();
+}
+
+void ChunkSystem::remeshColumns(const std::vector<glm::ivec2> &newColumns)
+{
+  std::unordered_set<glm::ivec2> dirtyColumns(newColumns.begin(), newColumns.end());
+
+  for (const auto &column : newColumns)
   {
-    if (desiredChunks.contains(coord))
-      continue;
-
-    for (auto *chunk : world.getColumnChunks(coord.x, coord.y))
+    for (const auto &offset : COLUMN_NEIGHBOR_OFFSETS)
     {
-      if (meshAllocations.erase(chunk->pos))
-        queueMessage(ChunkMeshUnload{chunk->pos});
-    }
+      const glm::ivec2 neighbor = column + offset;
 
-    world.unloadColumn(coord.x, coord.y);
+      if (loadedCells.contains(LodCell{neighbor.x, neighbor.y, 0}))
+        dirtyColumns.insert(neighbor);
+    }
   }
 
-  loadedChunks = desiredChunks;
+  for (const auto &column : dirtyColumns)
+  {
+    processEdits();
 
-  flushUploads();
+    for (auto *chunk : world.getColumnChunks(column.x, column.y))
+      remeshChunk(*chunk);
+
+    if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
+      flushUploads();
+  }
+}
+
+void ChunkSystem::unloadStaleCells(const std::unordered_set<LodCell> &desiredCells)
+{
+  std::unordered_map<LodCell, std::vector<LodCell>> pendingByRoot;
+  std::vector<LodCell> stale;
+
+  for (const auto &cell : desiredCells)
+  {
+    if (!loadedCells.contains(cell))
+      pendingByRoot[lodRootCell(cell)].push_back(cell);
+  }
+
+  for (const auto &cell : loadedCells)
+  {
+    if (!desiredCells.contains(cell))
+      stale.push_back(cell);
+  }
+
+  for (const auto &cell : stale)
+  {
+    auto it = pendingByRoot.find(lodRootCell(cell));
+    const bool replaced = it == pendingByRoot.end() ||
+                          std::none_of(it->second.begin(), it->second.end(), [&cell](const LodCell &other)
+                                       { return lodCellsOverlap(cell, other); });
+
+    if (!replaced)
+      continue;
+
+    unloadCell(cell);
+    loadedCells.erase(cell);
+  }
+}
+
+void ChunkSystem::loadCoarseCell(const LodCell &cell)
+{
+  ChunkGenerator &generator = world.getGenerator();
+  const int step = cell.size();
+
+  Heightmap heightmap = generator.getCoarseHeightmap(cell.x, cell.z, step);
+  std::vector<int> chunkYs = generator.getRenderChunksYs(heightmap);
+
+  for (int y : chunkYs)
+  {
+    Chunk chunk = generator.generateChunk(cell.x, y, cell.z, heightmap, step);
+    uploadMesh({cell.x, y, cell.z, cell.level}, chunkMeshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y)));
+  }
+
+  coarseChunkYs.insert_or_assign(cell, std::move(chunkYs));
+}
+
+void ChunkSystem::unloadCell(const LodCell &cell)
+{
+  if (cell.level == 0)
+  {
+    std::vector<ChunkMeshKey> keys;
+
+    for (auto *chunk : world.getColumnChunks(cell.x, cell.z))
+      keys.push_back(makeChunkMeshKey(chunk->pos, 0));
+
+    world.unloadColumn(cell.x, cell.z);
+
+    for (const auto &offset : COLUMN_NEIGHBOR_OFFSETS)
+    {
+      const LodCell neighbor{cell.x + offset.x, cell.z + offset.y, 0};
+
+      if (!loadedCells.contains(neighbor))
+        continue;
+
+      for (auto *chunk : world.getColumnChunks(neighbor.x, neighbor.z))
+        remeshChunk(*chunk);
+    }
+
+    for (const auto &key : keys)
+      unloadMesh(key);
+
+    return;
+  }
+
+  auto it = coarseChunkYs.find(cell);
+
+  if (it == coarseChunkYs.end())
+    return;
+
+  for (int y : it->second)
+    unloadMesh({cell.x, y, cell.z, cell.level});
+
+  coarseChunkYs.erase(it);
+}
+
+void ChunkSystem::unloadMesh(const ChunkMeshKey &key)
+{
+  if (meshAllocations.erase(key))
+    queueMessage(ChunkMeshUnload{key});
 }
 
 void ChunkSystem::remeshChunk(Chunk &chunk)
 {
   chunk.isMeshed = true;
 
-  auto mesh = chunkMeshGenerator.getChunkMesh(chunk);
-  auto it = meshAllocations.find(chunk.pos);
+  uploadMesh(makeChunkMeshKey(chunk.pos, 0), chunkMeshGenerator.getChunkMesh(chunk));
+}
 
+void ChunkSystem::uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh)
+{
   if (mesh.vertices.empty() || mesh.indices.empty())
   {
-    if (it != meshAllocations.end())
-    {
-      meshAllocations.erase(it);
-      queueMessage(ChunkMeshUnload{chunk.pos});
-    }
-
+    unloadMesh(key);
     return;
   }
 
@@ -354,16 +488,8 @@ void ChunkSystem::remeshChunk(Chunk &chunk)
     flushUploads();
 
   auto meshAllocation = meshAllocator.allocate(mesh);
-  meshAllocation.pos = chunk.pos;
+  meshAllocation.key = key;
 
-  if (it != meshAllocations.end())
-  {
-    it->second = meshAllocation;
-  }
-  else
-  {
-    meshAllocations.emplace(chunk.pos, meshAllocation);
-  }
-
+  meshAllocations.insert_or_assign(key, meshAllocation);
   queueMessage(ChunkMeshLoad{meshAllocation});
 }

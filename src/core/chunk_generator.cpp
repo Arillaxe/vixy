@@ -431,6 +431,48 @@ Heightmap ChunkGenerator::getHeightmap(int x, int z)
   return heightmap;
 }
 
+Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step)
+{
+  assert(step >= 2);
+
+  constexpr int BASE_SIZE = HEIGHTMAP_SIZE + 2;
+
+  int originX = cellX * CHUNK_SIZE * step + step / 2;
+  int originZ = cellZ * CHUNK_SIZE * step + step / 2;
+
+  std::array<double, BASE_SIZE * BASE_SIZE> baseGrid;
+
+  auto baseAt = [&baseGrid](int localX, int localZ) -> double &
+  {
+    return baseGrid[(localX + 2) * BASE_SIZE + (localZ + 2)];
+  };
+
+  for (int localX = -2; localX <= CHUNK_SIZE + 1; ++localX)
+  {
+    for (int localZ = -2; localZ <= CHUNK_SIZE + 1; ++localZ)
+      baseAt(localX, localZ) = baseHeight(originX + localX * step, originZ + localZ * step);
+  }
+
+  Heightmap heightmap;
+
+  for (int localX = -1; localX <= CHUNK_SIZE; ++localX)
+  {
+    for (int localZ = -1; localZ <= CHUNK_SIZE; ++localZ)
+    {
+      Gradient gradient{
+          (baseAt(localX + 1, localZ) - baseAt(localX - 1, localZ)) / (2.0 * step),
+          (baseAt(localX, localZ + 1) - baseAt(localX, localZ - 1)) / (2.0 * step),
+      };
+
+      int height = finishHeight(originX + localX * step, originZ + localZ * step, baseAt(localX, localZ), gradient);
+
+      heightmap.at(localX, localZ) = floorDiv(height + 1 + step / 2, step) - 1;
+    }
+  }
+
+  return heightmap;
+}
+
 std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap)
 {
   int lowest = heightmap.at(0, 0);
@@ -462,7 +504,7 @@ std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap)
   return chunkYs;
 }
 
-Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const Heightmap &heightmap)
+Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const Heightmap &heightmap, int step)
 {
   Chunk chunk;
 
@@ -485,7 +527,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
           worldHeight - heightmap.at(localX, localZ + 1),
       });
 
-      bool rocky = drop >= STEEP_DROP || worldHeight >= ROCK_LINE;
+      bool rocky = drop >= STEEP_DROP || worldHeight * step >= ROCK_LINE;
 
       for (int localY = 0; localY < CHUNK_SIZE; ++localY)
       {
@@ -499,7 +541,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
           continue;
         }
 
-        if (rocky || worldY <= worldHeight - DIRT_DEPTH)
+        if (rocky || (worldHeight - worldY) * step >= DIRT_DEPTH)
           voxel.type = BLOCK_STONE;
         else if (worldY == worldHeight)
           voxel.type = BLOCK_GRASS;

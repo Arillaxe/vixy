@@ -39,7 +39,7 @@ private:
   CullPipeline cullPipeline;
   Camera &camera;
   vk::raii::QueryPool queryPool;
-  std::unordered_map<glm::ivec3, ChunkDrawEntry> chunkMeshesAllocations;
+  std::unordered_map<ChunkMeshKey, ChunkDrawEntry> chunkMeshesAllocations;
   std::vector<uint32_t> freeSlots;
   uint32_t slotCount = 0;
   std::unordered_map<uint32_t, ChunkCullData> dirtySlots;

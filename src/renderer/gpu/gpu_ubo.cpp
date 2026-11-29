@@ -1,6 +1,7 @@
 #include <renderer/gpu/gpu_ubo.hpp>
 
 #include <renderer/ubo.hpp>
+#include <core/lod.hpp>
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -41,6 +42,9 @@ void GpuUbo::updateUniformBuffer(Camera &camera, uint32_t frameIndex)
   ubo.projection[1][1] *= -1;
   ubo.cameraPosition = camera.position;
   ubo.deltaTime = deltaTime * 1000;
+  ubo.fogColor = SKY_COLOR;
+  ubo.fogStart = FOG_START;
+  ubo.fogEnd = FOG_END;
 
   memcpy(static_cast<char *>(uniformBufferMapped) + frameStride * frameIndex, &ubo, sizeof(ubo));
 }
