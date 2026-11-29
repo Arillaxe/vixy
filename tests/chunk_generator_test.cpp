@@ -143,3 +143,89 @@ TEST_CASE("steep drops and high peaks are bare stone")
   CHECK(peak.getVoxel(3, 8, 3).type == BLOCK_STONE);
   CHECK(peak.getVoxel(3, 9, 3).type == BLOCK_AIR);
 }
+
+TEST_CASE("coarse heightmap is deterministic and matches neighboring cells")
+{
+  ChunkGenerator a(5);
+  ChunkGenerator b(5);
+
+  for (int step : {2, 8, 32})
+  {
+    CAPTURE(step);
+
+    for (int x = -1; x <= 1; ++x)
+    {
+      for (int z = -1; z <= 1; ++z)
+      {
+        Heightmap center = a.getCoarseHeightmap(x, z, step);
+        Heightmap east = a.getCoarseHeightmap(x + 1, z, step);
+        Heightmap north = a.getCoarseHeightmap(x, z + 1, step);
+
+        CHECK(center.heights == b.getCoarseHeightmap(x, z, step).heights);
+
+        for (int i = -1; i <= CHUNK_SIZE; ++i)
+        {
+          CHECK(center.at(CHUNK_SIZE, i) == east.at(0, i));
+          CHECK(east.at(-1, i) == center.at(CHUNK_SIZE - 1, i));
+          CHECK(center.at(i, CHUNK_SIZE) == north.at(i, 0));
+          CHECK(north.at(i, -1) == center.at(i, CHUNK_SIZE - 1));
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("coarse top surfaces sit on the full resolution terrain")
+{
+  ChunkGenerator generator(99);
+
+  for (int step : {8, 32})
+  {
+    CAPTURE(step);
+
+    int totalError = 0;
+    int samples = 0;
+
+    for (auto [cellX, cellZ] : {std::pair{0, 0}, std::pair{5, 6}, std::pair{-4, -2}})
+    {
+      Heightmap heightmap = generator.getCoarseHeightmap(cellX, cellZ, step);
+
+      for (int localX = 0; localX < CHUNK_SIZE; localX += 3)
+      {
+        for (int localZ = 0; localZ < CHUNK_SIZE; localZ += 3)
+        {
+          int worldX = cellX * CHUNK_SIZE * step + localX * step + step / 2;
+          int worldZ = cellZ * CHUNK_SIZE * step + localZ * step + step / 2;
+          int fineTop = generator.getWorldHeight(worldX, worldZ) + 1;
+          int coarseTop = (heightmap.at(localX, localZ) + 1) * step;
+          int error = coarseTop - fineTop;
+
+          CHECK(std::abs(error) <= step / 2 + 12);
+          totalError += error;
+          samples++;
+        }
+      }
+    }
+
+    CHECK(std::abs(totalError / samples) <= step / 4);
+  }
+}
+
+TEST_CASE("coarse chunks keep the surface layers in base voxel units")
+{
+  ChunkGenerator generator(1);
+  Heightmap heightmap;
+  heightmap.heights.fill(20);
+
+  Chunk chunk = generator.generateChunk(0, 1, 0, heightmap, 2);
+
+  CHECK(chunk.getVoxel(4, 4, 4).type == BLOCK_GRASS);
+  CHECK(chunk.getVoxel(4, 3, 4).type == BLOCK_DIRT);
+  CHECK(chunk.getVoxel(4, 2, 4).type == BLOCK_STONE);
+  CHECK(chunk.getVoxel(4, 5, 4).type == BLOCK_AIR);
+
+  heightmap.heights.fill(70);
+  Chunk peak = generator.generateChunk(0, 4, 0, heightmap, 2);
+
+  CHECK(peak.getVoxel(3, 6, 3).type == BLOCK_STONE);
+}

@@ -24,6 +24,7 @@ private:
 public:
   World(uint32_t seed);
   std::unordered_map<glm::ivec3, Chunk> &getChunks() { return chunks; }
+  ChunkGenerator &getGenerator() { return chunkGenerator; }
 
   void loadColumn(int x, int z);
   void unloadColumn(int x, int z);

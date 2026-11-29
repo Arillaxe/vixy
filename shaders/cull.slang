@@ -19,7 +19,7 @@ struct DrawCommand {
 struct CullPushConstants {
     float4 planes[6];
     float3 cameraPosition;
-    float chunkExtent;
+    float chunkSize;
     uint slotCount;
     uint outputBase;
     uint countIndex;
@@ -68,7 +68,7 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
     ChunkCullData chunk = chunks[slot];
 
     float3 aabbMin = chunk.originScale.xyz;
-    float3 aabbMax = aabbMin + push.chunkExtent;
+    float3 aabbMax = aabbMin + push.chunkSize * chunk.originScale.w;
 
     if (!isVisible(aabbMin, aabbMax))
         return;

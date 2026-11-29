@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <core/frustum_culler.hpp>
 #include <renderer/mesh_allocator.hpp>
+#include <renderer/ubo.hpp>
 
 static_assert(BLOCK_TEXTURE_COUNT <= MAX_TEXTURES);
 
@@ -203,11 +204,11 @@ void Renderer::applyMeshMessages()
 
 	while (meshQueue.tryPop(message))
 	{
-		glm::ivec3 pos = std::holds_alternative<ChunkMeshLoad>(message)
-												 ? std::get<ChunkMeshLoad>(message).allocation.pos
-												 : std::get<ChunkMeshUnload>(message).pos;
+		ChunkMeshKey key = std::holds_alternative<ChunkMeshLoad>(message)
+													 ? std::get<ChunkMeshLoad>(message).allocation.key
+													 : std::get<ChunkMeshUnload>(message).key;
 
-		auto it = chunkMeshesAllocations.find(pos);
+		auto it = chunkMeshesAllocations.find(key);
 
 		if (it != chunkMeshesAllocations.end())
 		{
@@ -247,8 +248,10 @@ void Renderer::applyMeshMessages()
 			assert(allocation.vertexOffset % sizeof(ChunkVertex) == 0);
 			assert(allocation.indexOffset % sizeof(uint32_t) == 0);
 
+			float scale = static_cast<float>(VOXEL_SIZE * (1 << key.w));
+
 			dirtySlots[slot] = ChunkCullData{
-					.originScale = glm::vec4(glm::vec3(pos * CHUNK_SIZE * VOXEL_SIZE), static_cast<float>(VOXEL_SIZE)),
+					.originScale = glm::vec4(glm::vec3(key) * (CHUNK_SIZE * scale), scale),
 					.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
 					.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
 					.faceIndexCounts = allocation.faceIndexCounts,
@@ -256,7 +259,7 @@ void Renderer::applyMeshMessages()
 		}
 
 		totalIndices += allocation.indexCount;
-		chunkMeshesAllocations.emplace(pos, ChunkDrawEntry{.allocation = allocation, .slot = slot});
+		chunkMeshesAllocations.emplace(key, ChunkDrawEntry{.allocation = allocation, .slot = slot});
 	}
 }
 
@@ -305,7 +308,7 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
 
 	CullPushConstants pushConstants{
 			.cameraPosition = camera.position,
-			.chunkExtent = static_cast<float>(CHUNK_SIZE * VOXEL_SIZE),
+			.chunkSize = static_cast<float>(CHUNK_SIZE),
 			.slotCount = slotCount,
 			.outputBase = MAX_DRAW_COUNT * frameIndex,
 			.countIndex = frameIndex,
@@ -402,7 +405,7 @@ void Renderer::render()
 			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 			vk::ImageAspectFlagBits::eDepth);
 
-	vk::ClearValue clearColor = vk::ClearColorValue(0.49f, 0.70f, 1.00f, 1.0f);
+	vk::ClearValue clearColor = vk::ClearColorValue(SKY_COLOR.r, SKY_COLOR.g, SKY_COLOR.b, 1.0f);
 	vk::ClearValue clearDepth = vk::ClearDepthStencilValue(0.0f, 0);
 
 	vk::RenderingAttachmentInfo attachmentInfo = {

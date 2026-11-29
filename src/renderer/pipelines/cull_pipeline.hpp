@@ -22,14 +22,14 @@ struct CullPushConstants
 {
   glm::vec4 planes[6];
   glm::vec3 cameraPosition;
-  float chunkExtent;
+  float chunkSize;
   uint32_t slotCount;
   uint32_t outputBase;
   uint32_t countIndex;
   uint32_t maxDraws;
 };
 
-static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, cameraPosition) == 96 && offsetof(CullPushConstants, chunkExtent) == 108 && offsetof(CullPushConstants, slotCount) == 112);
+static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, cameraPosition) == 96 && offsetof(CullPushConstants, chunkSize) == 108 && offsetof(CullPushConstants, slotCount) == 112);
 
 constexpr uint32_t MAX_DRAWS_PER_CHUNK = CHUNK_FACE_COUNT / 2;
 

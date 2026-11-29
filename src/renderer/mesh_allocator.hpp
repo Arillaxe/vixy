@@ -14,7 +14,7 @@ constexpr uint32_t STAGING_BUFFER_SIZE = 16 * 1024 * 1024;
 
 struct MeshAllocation
 {
-  glm::ivec3 pos;
+  ChunkMeshKey key;
   uint32_t vertexOffset;
   uint32_t vertexCount;
   uint32_t indexOffset;
@@ -31,7 +31,7 @@ struct ChunkMeshLoad
 
 struct ChunkMeshUnload
 {
-  glm::ivec3 pos;
+  ChunkMeshKey key;
 };
 
 using ChunkMeshMessage = std::variant<ChunkMeshLoad, ChunkMeshUnload>;

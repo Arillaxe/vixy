@@ -5,6 +5,7 @@
 #include <core/world.hpp>
 #include <core/chunk_mesh_generator.hpp>
 #include <core/block.hpp>
+#include <core/lod.hpp>
 #include <atomic>
 #include <exception>
 #include <condition_variable>
@@ -49,12 +50,14 @@ private:
   bool wakeRequested = false; // guarded by wakeMutex
   std::mutex viewerMutex;
   glm::vec3 viewerPosition;
-  std::unordered_map<glm::ivec3, MeshAllocation> meshAllocations;
+  std::unordered_map<ChunkMeshKey, MeshAllocation> meshAllocations;
   std::pair<vk::raii::Buffer &, vk::raii::Buffer &> buffers;
   MeshAllocator meshAllocator;
   std::vector<ChunkMeshMessage> pendingMessages;
   std::chrono::steady_clock::time_point lastFlush;
-  std::unordered_set<glm::ivec2> loadedChunks;
+  std::unordered_set<LodCell> loadedCells;
+  std::unordered_map<LodCell, std::vector<int>> coarseChunkYs;
+  LodQuadtree lodQuadtree;
 
   void loop();
   void update();
@@ -66,8 +69,13 @@ private:
   void applyEdit(const BlockEdit &edit);
   void setVoxel(const glm::ivec3 &voxelPos, BlockType type);
   void remeshChunk(Chunk &chunk);
+  void uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh);
+  void unloadMesh(const ChunkMeshKey &key);
+  void loadCoarseCell(const LodCell &cell);
+  void unloadCell(const LodCell &cell);
+  void remeshColumns(const std::vector<glm::ivec2> &newColumns);
+  void unloadStaleCells(const std::unordered_set<LodCell> &desiredCells);
   glm::vec3 getViewerPosition();
-  std::unordered_set<glm::ivec2> getChunksAround(glm::vec3 &position);
 
 public:
   ChunkSystem(GpuResource &resource, glm::vec3 initialViewerPosition, World &w, ThreadQueue<ChunkMeshMessage> &meshQueue, ThreadQueue<MeshAllocation> &freeQueue, std::pair<vk::raii::Buffer &, vk::raii::Buffer &> buffers);

@@ -223,7 +223,7 @@ vk::raii::DescriptorSetLayout MainPipeline::createDescriptorSetLayout()
           .binding = 0,
           .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
           .descriptorCount = 1,
-          .stageFlags = vk::ShaderStageFlagBits::eVertex,
+          .stageFlags = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
       },
       {
           .binding = 1,

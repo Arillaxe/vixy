@@ -154,7 +154,7 @@ MeshAllocation MeshAllocator::allocate(const ChunkMesh &mesh)
   stage(indices.data(), indicesAllocationSize, indexBuffer, indicesOffset);
 
   return MeshAllocation{
-      {0, 0, 0},
+      {0, 0, 0, 0},
       verticesOffset,
       static_cast<uint32_t>(vertices.size()),
       indicesOffset,

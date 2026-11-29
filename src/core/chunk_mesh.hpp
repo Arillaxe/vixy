@@ -6,6 +6,13 @@
 
 constexpr uint32_t CHUNK_FACE_COUNT = 6;
 
+using ChunkMeshKey = glm::ivec4;
+
+inline ChunkMeshKey makeChunkMeshKey(const glm::ivec3 &pos, int level)
+{
+  return {pos, level};
+}
+
 struct ChunkMesh
 {
   std::vector<ChunkVertex> vertices;
