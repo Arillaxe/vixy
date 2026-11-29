@@ -86,7 +86,12 @@ VSOutput entityVertMain(VSInput input) {
 
 [shader("fragment")]
 float4 fragMain(VSOutput vertIn) : SV_Target {
-    float4 color = textures[NonUniformResourceIndex(vertIn.textureId)].Sample(vertIn.fragTexCoord) * vertIn.color;
+    float4 texel = textures[NonUniformResourceIndex(vertIn.textureId)].Sample(vertIn.fragTexCoord);
+
+    if (texel.a < 0.5)
+        discard;
+
+    float4 color = texel * vertIn.color;
     float fog = smoothstep(ubo.fogStart, ubo.fogEnd, length(vertIn.worldPos.xz - ubo.cameraPosition.xz));
 
     return float4(lerp(color.rgb, ubo.fogColor, fog), color.a);

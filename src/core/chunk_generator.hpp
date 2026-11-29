@@ -1,8 +1,10 @@
 #ifndef CHUNK_GENERATOR_HPP
 #define CHUNK_GENERATOR_HPP
 
+#include <optional>
 #include <perlin_noise.hpp>
 #include <core/chunk.hpp>
+#include <core/block.hpp>
 
 constexpr int HEIGHTMAP_SIZE = CHUNK_SIZE + 2;
 
@@ -21,6 +23,27 @@ struct Heightmap
   }
 };
 
+constexpr int TREE_CANOPY_RADIUS = 2;
+constexpr int TREE_MAX_COARSE_STEP = 4;
+
+struct Tree
+{
+  int x;
+  int y;
+  int z;
+  int trunkHeight;
+  int canopyRadiusSquared;
+  uint32_t seed;
+
+  bool operator==(const Tree &other) const = default;
+
+  int trunkTop() const { return y + trunkHeight - 1; }
+  int top() const { return trunkTop() + TREE_CANOPY_RADIUS; }
+};
+
+BlockType getTreeBlock(const Tree &tree, int x, int y, int z);
+void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step = 1);
+
 class ChunkGenerator
 {
 private:
@@ -32,6 +55,7 @@ private:
 
   siv::PerlinNoise perlin;
   uint32_t gullySeed;
+  uint32_t treeSeed;
 
   double ridgedNoise(double x, double z, int octaves);
   double baseHeight(int x, int z);
@@ -44,6 +68,9 @@ private:
       int offsetX,
       int offsetZ);
   int finishHeight(int x, int z, double base, const Gradient &gradient);
+  std::array<int, 5> getSiteHeights(int x, int z);
+  std::optional<Tree> getTreeInCell(int cellX, int cellZ);
+  std::vector<Tree> collectTrees(int minX, int minZ, int size);
 
 public:
   ChunkGenerator(uint32_t seed);
@@ -51,7 +78,9 @@ public:
   int getWorldHeight(int x, int z);
   Heightmap getHeightmap(int x, int z);
   Heightmap getCoarseHeightmap(int cellX, int cellZ, int step);
-  std::vector<int> getRenderChunksYs(const Heightmap &heightmap);
+  std::vector<Tree> getTrees(int chunkX, int chunkZ);
+  std::vector<Tree> getCoarseTrees(int cellX, int cellZ, int step);
+  std::vector<int> getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees = {}, int step = 1);
   Chunk generateChunk(int x, int y, int z, const Heightmap &heightmap, int step = 1);
 };
 

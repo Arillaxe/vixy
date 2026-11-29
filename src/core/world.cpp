@@ -31,7 +31,8 @@ void World::loadColumn(int x, int z)
   }
 
   Heightmap heightmap = chunkGenerator.getHeightmap(x, z);
-  std::vector<int> surfaceChunkYs = chunkGenerator.getRenderChunksYs(heightmap);
+  std::vector<Tree> trees = chunkGenerator.getTrees(x, z);
+  std::vector<int> surfaceChunkYs = chunkGenerator.getRenderChunksYs(heightmap, trees);
 
   column.minSurfaceChunkY = surfaceChunkYs.front();
 
@@ -42,7 +43,9 @@ void World::loadColumn(int x, int z)
     if (chunks.contains(pos))
       continue;
 
-    chunks.emplace(pos, chunkGenerator.generateChunk(x, y, z, heightmap));
+    Chunk chunk = chunkGenerator.generateChunk(x, y, z, heightmap);
+    placeTrees(chunk, trees);
+    chunks.emplace(pos, std::move(chunk));
     column.chunkYs.push_back(y);
   }
 
