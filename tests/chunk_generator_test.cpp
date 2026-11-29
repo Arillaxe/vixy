@@ -2,6 +2,10 @@
 #include <core/chunk_generator.hpp>
 #include <core/block.hpp>
 #include <core/math.hpp>
+#include <algorithm>
+#include <utility>
+
+constexpr int MAX_TEST_HEIGHT = 256;
 
 TEST_CASE("heightmap is deterministic for a seed")
 {
@@ -47,6 +51,39 @@ TEST_CASE("heightmap stores world heights")
   {
     for (int localZ = -1; localZ <= CHUNK_SIZE; ++localZ)
       CHECK(heightmap.at(localX, localZ) == generator.getWorldHeight(-2 * CHUNK_SIZE + localX, 5 * CHUNK_SIZE + localZ));
+  }
+}
+
+TEST_CASE("heightmap matches world heights on eroded mountain slopes")
+{
+  ChunkGenerator generator(99);
+
+  for (auto [firstChunkX, firstChunkZ] : {std::pair{161, 174}, std::pair{-119, -38}})
+  {
+    int lowest = MAX_TEST_HEIGHT;
+    int highest = 0;
+
+    for (int chunkX = firstChunkX; chunkX < firstChunkX + 3; ++chunkX)
+    {
+      for (int chunkZ = firstChunkZ; chunkZ < firstChunkZ + 3; ++chunkZ)
+      {
+        Heightmap heightmap = generator.getHeightmap(chunkX, chunkZ);
+
+        for (int localX = -1; localX <= CHUNK_SIZE; ++localX)
+        {
+          for (int localZ = -1; localZ <= CHUNK_SIZE; ++localZ)
+          {
+            int height = heightmap.at(localX, localZ);
+
+            CHECK(height == generator.getWorldHeight(chunkX * CHUNK_SIZE + localX, chunkZ * CHUNK_SIZE + localZ));
+            lowest = std::min(lowest, height);
+            highest = std::max(highest, height);
+          }
+        }
+      }
+    }
+
+    CHECK(highest - lowest > 30);
   }
 }
 
