@@ -58,6 +58,19 @@ static const uint TEXTURE_MASK = 0xffff;
 static const uint BAND_TEXTURE_SHIFT = 16;
 static const float MAX_MIP_LEVEL = 16.0;
 static const uint HEIGHTFIELD_FACE = 6;
+static const uint IMPOSTOR_FACE = 7;
+static const uint IMPOSTOR_U_BIT = 1u << 5;
+static const uint IMPOSTOR_V_BIT = 1u << 6;
+static const uint IMPOSTOR_PLANE_BIT = 1u << 7;
+static const uint JITTER_X_SHIFT = 18;
+static const uint JITTER_Z_SHIFT = 24;
+static const float JITTER_MAX = 63.0;
+static const float IMPOSTOR_BASE_STEP = 8.0;
+static const float IMPOSTOR_WIDTH = 6.0;
+static const float IMPOSTOR_HEIGHT = 9.0;
+static const float IMPOSTOR_JITTER_MIN = 0.15;
+static const float IMPOSTOR_JITTER_RANGE = 0.7;
+static const float IMPOSTOR_SPIN = 0.37;
 static const float HEIGHT_SCALE = 64.0;
 static const float HEIGHT_OFFSET = 256.0;
 static const float TINT_MAX = 31.0;
@@ -95,6 +108,31 @@ VSOutput vertMain(ChunkVSInput input) {
         worldPos.y = (float(input.textureId >> BAND_TEXTURE_SHIFT) / HEIGHT_SCALE - HEIGHT_OFFSET) * VOXEL_SIZE;
         forest = local.y / TINT_MAX;
     }
+
+    float2 impostorUv = float2(0.0, 0.0);
+
+    if (face == IMPOSTOR_FACE) {
+        float step = input.originScale.w / VOXEL_SIZE;
+        float cluster = max(1.0, step / IMPOSTOR_BASE_STEP);
+        float width = IMPOSTOR_WIDTH * cluster * VOXEL_SIZE;
+        float height = IMPOSTOR_HEIGHT * (0.75 + 0.25 * cluster) * VOXEL_SIZE;
+        float jitterX = float((data >> JITTER_X_SHIFT) & 63) / JITTER_MAX;
+        float jitterZ = float((data >> JITTER_Z_SHIFT) & 63) / JITTER_MAX;
+        float u = (data & IMPOSTOR_U_BIT) != 0 ? 1.0 : 0.0;
+        float v = (data & IMPOSTOR_V_BIT) != 0 ? 1.0 : 0.0;
+        float angle = (jitterX + jitterZ) * IMPOSTOR_SPIN * 6.2831853;
+        float2 axis = float2(cos(angle), sin(angle));
+
+        if ((data & IMPOSTOR_PLANE_BIT) != 0)
+            axis = float2(-axis.y, axis.x);
+
+        float2 center = input.originScale.xz + (float2(local.x, local.z) + IMPOSTOR_JITTER_MIN + IMPOSTOR_JITTER_RANGE * float2(jitterX, jitterZ)) * input.originScale.w;
+        float ground = (float(input.textureId >> BAND_TEXTURE_SHIFT) / HEIGHT_SCALE - HEIGHT_OFFSET) * VOXEL_SIZE;
+
+        worldPos = float3(center.x + (u - 0.5) * width * axis.x, ground + v * height, center.y + (u - 0.5) * width * axis.y);
+        impostorUv = float2(u, 1.0 - v);
+        normal = float3(0.0, 1.0, 0.0);
+    }
     float3 voxel = worldPos / VOXEL_SIZE;
     float2 uv;
 
@@ -108,6 +146,9 @@ VSOutput vertMain(ChunkVSInput input) {
         uv = float2(-voxel.x, -voxel.y);
     else
         uv = voxel.xz;
+
+    if (face == IMPOSTOR_FACE)
+        uv = impostorUv;
 
     output.pos = mul(ubo.proj, mul(ubo.view, float4(worldPos, 1)));
     output.worldPos = worldPos;
@@ -146,7 +187,7 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
     uint textureId = vertIn.textureId & TEXTURE_MASK;
     uint bandTexture = vertIn.textureId >> BAND_TEXTURE_SHIFT;
 
-    if (bandTexture != 0 && vertIn.step > 1.0 && vertIn.face != 2 && vertIn.face != 3 && vertIn.face != HEIGHTFIELD_FACE) {
+    if (bandTexture != 0 && vertIn.step > 1.0 && vertIn.face != 2 && vertIn.face != 3 && vertIn.face < HEIGHTFIELD_FACE) {
         float bandY = vertIn.bandY - BAND_EPSILON;
         float depthBelowTop = (floor(bandY) + 1.0 - bandY) * vertIn.step;
 
@@ -159,7 +200,7 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
     float4 texel = tex.Sample(vertIn.fragTexCoord);
     float detailFade = smoothstep(ubo.detailFadeStart, ubo.detailFadeEnd, distance);
 
-    if (detailFade > 0.0)
+    if (detailFade > 0.0 && vertIn.face != IMPOSTOR_FACE)
         texel = lerp(texel, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL), detailFade);
 
     if (vertIn.forest > 0.0) {

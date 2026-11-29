@@ -415,7 +415,7 @@ void ChunkSystem::loadCoarseCell(const LodCell &cell)
 
   if (cell.level >= LOD_HEIGHTFIELD_MIN_LEVEL)
   {
-    uploadMesh({cell.x, 0, cell.z, cell.level}, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step));
+    uploadMesh({cell.x, 0, cell.z, cell.level}, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step, glm::ivec2(cell.x, cell.z) * (CHUNK_SIZE * step)));
     coarseChunkYs.insert_or_assign(cell, std::vector<int>{0});
     return;
   }

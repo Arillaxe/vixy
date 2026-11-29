@@ -40,6 +40,9 @@ struct CoarseSurface
   float forestCover(int cornerX, int cornerZ) const { return forest[index(cornerX, cornerZ)]; }
 };
 
+constexpr int TREE_CELL_SIZE = 7;
+constexpr double TREE_MIN_DENSITY = 0.04;
+constexpr double TREE_MAX_DENSITY = 0.6;
 constexpr int TREE_CANOPY_RADIUS = 2;
 constexpr int TREE_MAX_COARSE_STEP = 4;
 constexpr int TREE_COARSE_COVERAGE_DIVISOR = 4;
