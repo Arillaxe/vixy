@@ -6,6 +6,7 @@
 #include <core/chunk_mesh_generator.hpp>
 #include <core/block.hpp>
 #include <core/lod.hpp>
+#include <core/chunk_workers.hpp>
 #include <atomic>
 #include <exception>
 #include <condition_variable>
@@ -39,6 +40,15 @@ private:
   GpuResource &gpuResource;
   World &world;
   ChunkMeshGenerator chunkMeshGenerator;
+  ChunkWorkers workers;
+  std::unordered_set<LodCell> inFlightCells;
+  std::vector<ChunkJobResult> readyResults;
+  double columnMeshMillis = 1.0;
+  uint64_t nextMeshRevision = 0;
+  std::unordered_map<glm::ivec3, uint64_t> pendingMeshes;
+  std::unordered_map<glm::ivec2, int> pendingColumnMeshes;
+  std::unordered_set<glm::ivec2> meshingColumns;
+  std::vector<MeshJob> meshRequests;
   ThreadQueue<ChunkMeshMessage> &meshQueue;
   ThreadQueue<MeshAllocation> &freeQueue;
   ThreadQueue<BlockEdit> editQueue;
@@ -77,7 +87,14 @@ private:
   void retryDeferredRemeshes();
   bool uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh, bool fade);
   void unloadMesh(const ChunkMeshKey &key, bool fade);
-  bool loadCoarseCell(const LodCell &cell);
+  std::vector<glm::ivec2> integrateResults(const std::unordered_set<LodCell> &desiredCells, const glm::vec2 &viewer, std::chrono::steady_clock::time_point deadline);
+  void requestMissingCells(const std::unordered_set<LodCell> &desiredCells, const glm::vec2 &viewer);
+  void integrateMeshResults(std::vector<MeshJobResult> &results);
+  bool isCellPresent(const LodCell &cell) const;
+  void requestMesh(const Chunk &chunk, bool fade);
+  void cancelMeshRequest(const glm::ivec3 &pos);
+  void finishColumnIfMeshed(const glm::ivec2 &column);
+  bool uploadCoarseCell(const LodCell &cell, const std::vector<CoarseChunkMesh> &meshes);
   void unloadCell(const LodCell &cell);
   void remeshColumns(const std::vector<glm::ivec2> &newColumns);
   void unloadStaleCells(const std::unordered_set<LodCell> &desiredCells);

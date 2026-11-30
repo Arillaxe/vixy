@@ -7,14 +7,47 @@ World::World(uint32_t seed) : chunkGenerator(seed)
 {
 }
 
+GeneratedColumn generateColumn(const ChunkGenerator &generator, int x, int z)
+{
+  Heightmap heightmap = generator.getHeightmap(x, z);
+  std::vector<Tree> trees = generator.getTrees(x, z);
+  std::vector<int> surfaceChunkYs = generator.getRenderChunksYs(heightmap, trees);
+
+  GeneratedColumn generated{
+      .pos = {x, z},
+      .chunks = {},
+      .minSurfaceChunkY = surfaceChunkYs.front(),
+  };
+
+  generated.chunks.reserve(surfaceChunkYs.size());
+
+  for (int y : surfaceChunkYs)
+  {
+    Chunk chunk = generator.generateChunk(x, y, z, heightmap);
+    placeTrees(chunk, trees);
+    generated.chunks.push_back(std::move(chunk));
+  }
+
+  return generated;
+}
+
 void World::loadColumn(int x, int z)
 {
-  glm::ivec2 columnPos{x, z};
+  if (columns.contains({x, z}))
+    return;
+
+  insertColumn(generateColumn(chunkGenerator, x, z));
+}
+
+void World::insertColumn(GeneratedColumn &&generated)
+{
+  const glm::ivec2 columnPos = generated.pos;
 
   if (columns.contains(columnPos))
     return;
 
   Column column;
+  column.minSurfaceChunkY = generated.minSurfaceChunkY;
 
   auto savedIt = savedColumns.find(columnPos);
 
@@ -30,23 +63,15 @@ void World::loadColumn(int x, int z)
     savedColumns.erase(savedIt);
   }
 
-  Heightmap heightmap = chunkGenerator.getHeightmap(x, z);
-  std::vector<Tree> trees = chunkGenerator.getTrees(x, z);
-  std::vector<int> surfaceChunkYs = chunkGenerator.getRenderChunksYs(heightmap, trees);
-
-  column.minSurfaceChunkY = surfaceChunkYs.front();
-
-  for (int y : surfaceChunkYs)
+  for (auto &chunk : generated.chunks)
   {
-    glm::ivec3 pos{x, y, z};
+    const glm::ivec3 pos = chunk.pos;
 
     if (chunks.contains(pos))
       continue;
 
-    Chunk chunk = chunkGenerator.generateChunk(x, y, z, heightmap);
-    placeTrees(chunk, trees);
     chunks.emplace(pos, std::move(chunk));
-    column.chunkYs.push_back(y);
+    column.chunkYs.push_back(pos.y);
   }
 
   columns.emplace(columnPos, std::move(column));

@@ -51,11 +51,10 @@ glm::vec3 smoothTerrainNormal(const Heightmap &heights, int cornerX, int cornerZ
 
 class ChunkMeshGenerator
 {
-  World &world;
+  World *world = nullptr;
 
   BinaryGrids getBinaryGrids(Chunk &chunk, uint32_t material);
   void applyBorders(BinaryGrids &grids, const ChunkBorders &borders);
-  ChunkBorders getWorldBorders(const Chunk &chunk);
   BinaryGrid getAxisFaces(BinaryGrid &material, BinaryGrid &solid, bool positive);
   BinaryGrid swizzleFaces(BinaryGrid &axisFaces);
   void emitQuad(
@@ -88,8 +87,10 @@ class ChunkMeshGenerator
       uint32_t material);
 
 public:
-  ChunkMeshGenerator(World &w);
+  ChunkMeshGenerator() = default;
+  explicit ChunkMeshGenerator(World &w);
 
+  ChunkBorders getWorldBorders(const Chunk &chunk);
   ChunkMesh getChunkMesh(Chunk &chunk);
   ChunkMesh getChunkMesh(Chunk &chunk, const ChunkBorders &borders, const Heightmap *smoothHeights = nullptr);
 };
