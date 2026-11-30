@@ -6,6 +6,10 @@
 
 constexpr uint32_t CHUNK_FACE_COUNT = 6;
 
+using ChunkIndex = uint16_t;
+
+constexpr size_t MAX_CHUNK_MESH_VERTICES = size_t{1} << (8 * sizeof(ChunkIndex));
+
 using ChunkMeshKey = glm::ivec4;
 
 inline ChunkMeshKey makeChunkMeshKey(const glm::ivec3 &pos, int level)

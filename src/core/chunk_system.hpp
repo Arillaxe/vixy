@@ -57,7 +57,11 @@ private:
   std::chrono::steady_clock::time_point lastFlush;
   std::unordered_set<LodCell> loadedCells;
   std::unordered_map<LodCell, std::vector<int>> coarseChunkYs;
+  std::unordered_map<glm::ivec3, bool> deferredRemeshes;
+  bool allocationFailed = false;
   LodQuadtree lodQuadtree;
+  std::mutex statsMutex;
+  MeshMemoryStats meshMemoryStats;
 
   void loop();
   void update();
@@ -69,9 +73,11 @@ private:
   void applyEdit(const BlockEdit &edit);
   void setVoxel(const glm::ivec3 &voxelPos, BlockType type);
   void remeshChunk(Chunk &chunk, bool fade);
-  void uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh, bool fade);
+  void deferRemesh(const glm::ivec3 &pos, bool fade);
+  void retryDeferredRemeshes();
+  bool uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh, bool fade);
   void unloadMesh(const ChunkMeshKey &key, bool fade);
-  void loadCoarseCell(const LodCell &cell);
+  bool loadCoarseCell(const LodCell &cell);
   void unloadCell(const LodCell &cell);
   void remeshColumns(const std::vector<glm::ivec2> &newColumns);
   void unloadStaleCells(const std::unordered_set<LodCell> &desiredCells);
@@ -95,6 +101,8 @@ public:
   void close();
 
   void rethrowIfFailed();
+
+  MeshMemoryStats getMeshMemoryStats();
 };
 
 #endif // CHUNK_SYSTEM_HPP

@@ -468,6 +468,22 @@ TEST_CASE("forested heightfield cells get double-sided crossed impostors up to t
   CHECK(generateHeightfieldMesh(makeSurface([](int, int) { return 30.0f; }), 8, glm::ivec2(0)).vertices.size() == baseVertices);
 }
 
+TEST_CASE("the worst-case heightfield meshes fit 16-bit indices")
+{
+  const int step = IMPOSTOR_MAX_STEP;
+
+  CoarseSurface rough = makeSurface([](int x, int z) { return 30.0f + static_cast<float>((x * 7 + z * 13) % 11); }, 1.0f);
+  CoarseSurface bumpy = makeSurface([](int x, int z) { return 30.0f + static_cast<float>((x + z) & 1); }, 1.0f);
+
+  for (const CoarseSurface *surface : {&rough, &bumpy})
+  {
+    ChunkMesh mesh = generateHeightfieldMesh(*surface, step, glm::ivec2(0));
+    CHECK(mesh.vertices.size() <= MAX_CHUNK_MESH_VERTICES);
+  }
+
+  CHECK(countFace(generateHeightfieldMesh(bumpy, step, glm::ivec2(0)), ChunkVertex::IMPOSTOR_FACE) > 0);
+}
+
 TEST_CASE("stone slopes get no impostors even under full forest cover")
 {
   const int step = 8;

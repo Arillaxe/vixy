@@ -63,6 +63,7 @@ private:
   GUI gui;
   uint32_t meshQueueSize = 0;
   uint32_t totalIndices = 0;
+  MeshMemoryStats meshMemoryStats;
   double cpuMs = 0.0;
   double gpuMs = 0.0;
   uint32_t frameIndex = 0;
@@ -118,6 +119,7 @@ public:
   void render();
   void waitIdle();
   void drawGUI();
+  void setMeshMemoryStats(const MeshMemoryStats &stats) { meshMemoryStats = stats; }
 };
 
 #endif // RENDERER_HPP

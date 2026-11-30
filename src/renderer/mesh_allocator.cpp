@@ -1,5 +1,6 @@
 #include <renderer/mesh_allocator.hpp>
 #include <stdexcept>
+#include <cassert>
 
 namespace
 {
@@ -59,7 +60,7 @@ vk::raii::CommandBuffer MeshAllocator::createCommandBuffer()
   return std::move(vk::raii::CommandBuffers(gpuContext.getDevice(), allocInfo).front());
 }
 
-void MeshAllocator::stage(const void *srcData, uint32_t srcSize, vk::raii::Buffer &dstBuffer, uint32_t dstOffset)
+uint8_t *MeshAllocator::stage(uint32_t size, vk::raii::Buffer &dstBuffer, uint32_t dstOffset)
 {
   if (!recording)
   {
@@ -70,16 +71,18 @@ void MeshAllocator::stage(const void *srcData, uint32_t srcSize, vk::raii::Buffe
     recording = true;
   }
 
-  memcpy(stagingData + stagingOffset, srcData, srcSize);
+  uint8_t *data = stagingData + stagingOffset;
 
   vk::BufferCopy copyParams{
       .srcOffset = stagingOffset,
       .dstOffset = dstOffset,
-      .size = srcSize,
+      .size = size,
   };
   commandBuffer.copyBuffer(*stagingBuffer, *dstBuffer, copyParams);
 
-  stagingOffset += alignUp(srcSize);
+  stagingOffset += alignUp(size);
+
+  return data;
 }
 
 void MeshAllocator::flush()
@@ -111,18 +114,23 @@ void MeshAllocator::flush()
 
 bool MeshAllocator::needsFlush(size_t vertexCount, size_t indexCount) const
 {
-  uint32_t stagingSize = alignUp(sizeof(ChunkVertex) * vertexCount) + alignUp(sizeof(uint32_t) * indexCount);
+  uint32_t stagingSize = alignUp(sizeof(ChunkVertex) * vertexCount) + alignUp(sizeof(ChunkIndex) * indexCount);
 
   return stagingOffset + stagingSize > STAGING_BUFFER_SIZE;
 }
 
-MeshAllocation MeshAllocator::allocate(const ChunkMesh &mesh)
+std::optional<MeshAllocation> MeshAllocator::allocate(const ChunkMesh &mesh)
 {
   const std::vector<ChunkVertex> &vertices = mesh.vertices;
   const std::vector<uint32_t> &indices = mesh.indices;
 
+  if (vertices.size() > MAX_CHUNK_MESH_VERTICES)
+  {
+    throw std::runtime_error("Mesh has too many vertices for 16-bit indices");
+  }
+
   uint32_t verticesAllocationSize = sizeof(ChunkVertex) * vertices.size();
-  uint32_t indicesAllocationSize = sizeof(uint32_t) * indices.size();
+  uint32_t indicesAllocationSize = sizeof(ChunkIndex) * indices.size();
   uint32_t stagingSize = alignUp(verticesAllocationSize) + alignUp(indicesAllocationSize);
 
   if (stagingSize > STAGING_BUFFER_SIZE)
@@ -130,28 +138,33 @@ MeshAllocation MeshAllocator::allocate(const ChunkMesh &mesh)
     throw std::runtime_error("Mesh too large for staging buffer");
   }
 
-  if (needsFlush(vertices.size(), indices.size()))
-  {
-    flush();
-  }
-
   uint32_t verticesOffset;
 
   if (!vertexAllocator.allocate(verticesAllocationSize, verticesOffset))
-  {
-    throw std::runtime_error("No vertex memory");
-  }
+    return std::nullopt;
 
   uint32_t indicesOffset;
 
   if (!indexAllocator.allocate(indicesAllocationSize, indicesOffset))
   {
     vertexAllocator.free(verticesOffset, verticesAllocationSize);
-    throw std::runtime_error("No index memory");
+    return std::nullopt;
   }
 
-  stage(vertices.data(), verticesAllocationSize, vertexBuffer, verticesOffset);
-  stage(indices.data(), indicesAllocationSize, indexBuffer, indicesOffset);
+  if (needsFlush(vertices.size(), indices.size()))
+  {
+    flush();
+  }
+
+  memcpy(stage(verticesAllocationSize, vertexBuffer, verticesOffset), vertices.data(), verticesAllocationSize);
+
+  ChunkIndex *stagedIndices = reinterpret_cast<ChunkIndex *>(stage(indicesAllocationSize, indexBuffer, indicesOffset));
+
+  for (size_t i = 0; i < indices.size(); i++)
+  {
+    assert(indices[i] < vertices.size());
+    stagedIndices[i] = static_cast<ChunkIndex>(indices[i]);
+  }
 
   return MeshAllocation{
       {0, 0, 0, 0},
@@ -168,5 +181,15 @@ MeshAllocation MeshAllocator::allocate(const ChunkMesh &mesh)
 void MeshAllocator::free(MeshAllocation &allocation)
 {
   vertexAllocator.free(allocation.vertexOffset, sizeof(ChunkVertex) * allocation.vertexCount);
-  indexAllocator.free(allocation.indexOffset, sizeof(uint32_t) * allocation.indexCount);
+  indexAllocator.free(allocation.indexOffset, sizeof(ChunkIndex) * allocation.indexCount);
+}
+
+MeshMemoryStats MeshAllocator::getStats() const
+{
+  return MeshMemoryStats{
+      .vertexUsed = vertexAllocator.getUsedBytes(),
+      .vertexLargestFree = vertexAllocator.getLargestFreeRange(),
+      .indexUsed = indexAllocator.getUsedBytes(),
+      .indexLargestFree = indexAllocator.getLargestFreeRange(),
+  };
 }

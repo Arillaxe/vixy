@@ -275,7 +275,7 @@ void Renderer::applyMeshMessages()
 		}
 
 		assert(allocation.vertexOffset % sizeof(ChunkVertex) == 0);
-		assert(allocation.indexOffset % sizeof(uint32_t) == 0);
+		assert(allocation.indexOffset % sizeof(ChunkIndex) == 0);
 
 		float scale = static_cast<float>(VOXEL_SIZE * (1 << key.w));
 		glm::vec3 origin = glm::vec3(key) * (CHUNK_SIZE * scale);
@@ -284,7 +284,7 @@ void Renderer::applyMeshMessages()
 
 		ChunkCullData cull{
 				.originScale = glm::vec4(origin, scale),
-				.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(uint32_t)),
+				.firstIndex = static_cast<uint32_t>(allocation.indexOffset / sizeof(ChunkIndex)),
 				.vertexOffset = static_cast<int32_t>(allocation.vertexOffset / sizeof(ChunkVertex)),
 				.faceIndexCounts = allocation.faceIndexCounts,
 				.minY = hasRange ? allocation.minY : origin.y,
@@ -583,7 +583,7 @@ void Renderer::render()
 	std::array<vk::Buffer, 2> chunkVertexBuffers{*vertexBuffer, *instanceBuffer};
 	std::array<vk::DeviceSize, 2> chunkVertexOffsets{0, 0};
 	commandBuffer.bindVertexBuffers(0, chunkVertexBuffers, chunkVertexOffsets);
-	commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<uint32_t>::value);
+	commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<ChunkIndex>::value);
 	commandBuffer.drawIndexedIndirectCount(
 			*indirectBuffer,
 			MAX_DRAW_SIZE * frameIndex,
@@ -689,5 +689,9 @@ void Renderer::drawGUI()
 	ImGui::Text("Chunks loaded: %zu", chunkMeshesAllocations.size());
 	ImGui::Text("Mesh queue size: %u", meshQueueSize);
 	ImGui::Text("Triangles: %u", totalIndices / 3);
+
+	constexpr double MIB = 1024.0 * 1024.0;
+	ImGui::Text("Vertex memory: %.1f / %.0f MiB (largest free %.1f MiB)", meshMemoryStats.vertexUsed / MIB, VERTEX_BUFFER_SIZE / MIB, meshMemoryStats.vertexLargestFree / MIB);
+	ImGui::Text("Index memory: %.1f / %.0f MiB (largest free %.1f MiB)", meshMemoryStats.indexUsed / MIB, INDEX_BUFFER_SIZE / MIB, meshMemoryStats.indexLargestFree / MIB);
 	ImGui::End();
 }

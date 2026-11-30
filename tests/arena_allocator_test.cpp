@@ -122,21 +122,83 @@ TEST_CASE("ArenaAllocator does not satisfy a request from fragmented space")
   CHECK_FALSE(arena.allocate(1, offset));
 }
 
-TEST_CASE("ArenaAllocator uses the first range that fits")
+TEST_CASE("ArenaAllocator uses the smallest range that fits")
 {
   ArenaAllocator arena(100);
   uint32_t a = 0, b = 0, c = 0, d = 0, offset = 0;
 
-  REQUIRE(arena.allocate(5, a));
+  REQUIRE(arena.allocate(30, a));
   REQUIRE(arena.allocate(10, b));
-  REQUIRE(arena.allocate(20, c));
+  REQUIRE(arena.allocate(10, c));
   REQUIRE(arena.allocate(10, d));
 
-  arena.free(a, 5);
-  arena.free(c, 20);
+  arena.free(a, 30);
+  arena.free(c, 10);
+
+  REQUIRE(arena.allocate(10, offset));
+  CHECK(offset == 40);
+  REQUIRE(arena.allocate(30, offset));
+  CHECK(offset == 0);
+  REQUIRE(arena.allocate(40, offset));
+  CHECK(offset == 60);
+  CHECK_FALSE(arena.allocate(1, offset));
+}
+
+TEST_CASE("ArenaAllocator prefers an exact fit over a larger earlier range")
+{
+  ArenaAllocator arena(100);
+  uint32_t a = 0, b = 0, c = 0, d = 0, offset = 0;
+
+  REQUIRE(arena.allocate(20, a));
+  REQUIRE(arena.allocate(10, b));
+  REQUIRE(arena.allocate(8, c));
+  REQUIRE(arena.allocate(62, d));
+
+  arena.free(a, 20);
+  arena.free(c, 8);
 
   REQUIRE(arena.allocate(8, offset));
-  CHECK(offset == 15);
+  CHECK(offset == 30);
   REQUIRE(arena.allocate(5, offset));
   CHECK(offset == 0);
+}
+
+TEST_CASE("ArenaAllocator reports used bytes and the largest free range")
+{
+  ArenaAllocator arena(100);
+  uint32_t a = 0, b = 0, c = 0;
+
+  CHECK(arena.getCapacity() == 100);
+  CHECK(arena.getUsedBytes() == 0);
+  CHECK(arena.getLargestFreeRange() == 100);
+
+  REQUIRE(arena.allocate(20, a));
+  REQUIRE(arena.allocate(30, b));
+  REQUIRE(arena.allocate(10, c));
+
+  CHECK(arena.getUsedBytes() == 60);
+  CHECK(arena.getLargestFreeRange() == 40);
+
+  arena.free(b, 30);
+
+  CHECK(arena.getUsedBytes() == 30);
+  CHECK(arena.getLargestFreeRange() == 40);
+
+  arena.free(c, 10);
+
+  CHECK(arena.getUsedBytes() == 20);
+  CHECK(arena.getLargestFreeRange() == 80);
+
+  arena.free(a, 20);
+
+  CHECK(arena.getUsedBytes() == 0);
+  CHECK(arena.getLargestFreeRange() == 100);
+}
+
+TEST_CASE("ArenaAllocator with zero capacity reports no free range")
+{
+  ArenaAllocator arena(0);
+
+  CHECK(arena.getUsedBytes() == 0);
+  CHECK(arena.getLargestFreeRange() == 0);
 }
