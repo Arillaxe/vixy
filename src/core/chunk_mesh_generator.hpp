@@ -46,6 +46,7 @@ constexpr int paddedIndex(int x, int y)
 struct ChunkBorders
 {
   std::array<BorderFace, CHUNK_FACE_COUNT> faces{};
+  std::array<BorderFace, CHUNK_FACE_COUNT> filled{};
   PaddedGrid occluders{};
 
   void setOccluder(int x, int y, int z) { occluders[paddedIndex(x, y)] |= 1u << (z + 1); }
@@ -68,9 +69,11 @@ class ChunkMeshGenerator
   PaddedGrid occluders{};
 
   BinaryGrids getBinaryGrids(Chunk &chunk, uint32_t material);
+  BinaryGrids getFilledGrids(Chunk &chunk);
   void buildOccluders(Chunk &chunk, const ChunkBorders &borders);
   uint32_t aoKey(Axis axis, bool positive, int slice, int row, int bit) const;
-  void applyBorders(BinaryGrids &grids, const ChunkBorders &borders);
+  uint32_t quadAoKey(bool openAo, Axis axis, bool positive, int slice, int row, int bit) const;
+  void applyBorders(BinaryGrids &grids, const std::array<BorderFace, CHUNK_FACE_COUNT> &faces);
   BinaryGrid getAxisFaces(BinaryGrid &material, BinaryGrid &solid, bool positive);
   BinaryGrid swizzleFaces(BinaryGrid &axisFaces);
   void emitQuad(
@@ -101,7 +104,8 @@ class ChunkMeshGenerator
       AxisDirection axisDirection,
       std::vector<ChunkVertex> &vertices,
       std::vector<uint32_t> &indices,
-      uint32_t material);
+      uint32_t material,
+      bool openAo = false);
 
 public:
   ChunkMeshGenerator() = default;

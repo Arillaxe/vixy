@@ -15,6 +15,7 @@ namespace
   constexpr double COLUMN_COST_SMOOTHING = 0.2;
   constexpr size_t JOBS_PER_WORKER = 48;
   constexpr float CHUNK_WORLD_SIZE = CHUNK_SIZE * VOXEL_SIZE;
+  constexpr auto WATER_FLOW_INTERVAL = std::chrono::milliseconds(100);
 
   constexpr std::array<glm::ivec2, 8> COLUMN_NEIGHBOR_OFFSETS = {{
       {1, 0},
@@ -190,9 +191,13 @@ void ChunkSystem::applyEdit(const BlockEdit &edit)
   if (!hit.hit)
     return;
 
+  std::unordered_set<glm::ivec3> dirtyChunks;
+
   if (edit.action == BlockEdit::Action::Break)
   {
-    setVoxel(hit.voxel, BLOCK_AIR);
+    writeVoxel(hit.voxel, BLOCK_AIR, dirtyChunks);
+    waterFlow.notifyChanged(hit.voxel);
+    remeshDirty(dirtyChunks);
     return;
   }
 
@@ -205,10 +210,11 @@ void ChunkSystem::applyEdit(const BlockEdit &edit)
   if (hit.previousVoxel == originVoxel)
     return;
 
-  setVoxel(hit.previousVoxel, BLOCK_GRASS);
+  writeVoxel(hit.previousVoxel, BLOCK_GRASS, dirtyChunks);
+  remeshDirty(dirtyChunks);
 }
 
-void ChunkSystem::setVoxel(const glm::ivec3 &voxelPos, BlockType type)
+void ChunkSystem::writeVoxel(const glm::ivec3 &voxelPos, BlockType type, std::unordered_set<glm::ivec3> &dirtyChunks)
 {
   const glm::ivec3 chunkPos{
       floorDiv(voxelPos.x, CHUNK_SIZE),
@@ -230,6 +236,43 @@ void ChunkSystem::setVoxel(const glm::ivec3 &voxelPos, BlockType type)
   chunk->getVoxel(localPos.x, localPos.y, localPos.z).type = type;
   chunk->isEdited = true;
 
+  if (!isOpaqueBlock(type))
+  {
+    for (int axis = 0; axis < 3; axis++)
+    {
+      for (int sign : {-1, 1})
+      {
+        glm::ivec3 offset(0);
+        offset[axis] = sign;
+
+        if (!touchesNeighbor(localPos[axis], sign))
+          continue;
+
+        const glm::ivec3 neighborPos = chunkPos + offset;
+
+        if (world.isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
+          world.ensureChunk(neighborPos.x, neighborPos.y, neighborPos.z)->isEdited = true;
+      }
+    }
+  }
+
+  markVoxelDirty(voxelPos, dirtyChunks);
+}
+
+void ChunkSystem::markVoxelDirty(const glm::ivec3 &voxelPos, std::unordered_set<glm::ivec3> &dirtyChunks)
+{
+  const glm::ivec3 chunkPos{
+      floorDiv(voxelPos.x, CHUNK_SIZE),
+      floorDiv(voxelPos.y, CHUNK_SIZE),
+      floorDiv(voxelPos.z, CHUNK_SIZE),
+  };
+
+  const glm::ivec3 localPos{
+      floorMod(voxelPos.x, CHUNK_SIZE),
+      floorMod(voxelPos.y, CHUNK_SIZE),
+      floorMod(voxelPos.z, CHUNK_SIZE),
+  };
+
   for (int dx = -1; dx <= 1; dx++)
   {
     for (int dy = -1; dy <= 1; dy++)
@@ -241,19 +284,54 @@ void ChunkSystem::setVoxel(const glm::ivec3 &voxelPos, BlockType type)
         if (offset == glm::ivec3(0) || !touchesNeighbor(localPos.x, dx) || !touchesNeighbor(localPos.y, dy) || !touchesNeighbor(localPos.z, dz))
           continue;
 
-        const glm::ivec3 neighborPos = chunkPos + offset;
-        const bool sharesFace = std::abs(dx) + std::abs(dy) + std::abs(dz) == 1;
-
-        if (sharesFace && type == BLOCK_AIR && world.isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
-          world.ensureChunk(neighborPos.x, neighborPos.y, neighborPos.z)->isEdited = true;
-
-        if (Chunk *neighbor = world.getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
-          remeshChunk(*neighbor, false);
+        dirtyChunks.insert(chunkPos + offset);
       }
     }
   }
 
-  remeshChunk(*chunk, false);
+  dirtyChunks.insert(chunkPos);
+}
+
+void ChunkSystem::remeshDirty(const std::unordered_set<glm::ivec3> &dirtyChunks)
+{
+  for (const glm::ivec3 &pos : dirtyChunks)
+  {
+    if (Chunk *chunk = world.getChunk(pos.x, pos.y, pos.z))
+      remeshChunk(*chunk, false);
+  }
+}
+
+void ChunkSystem::stepWaterFlow()
+{
+  const auto now = std::chrono::steady_clock::now();
+
+  if (waterFlow.empty())
+  {
+    nextFlowStep = now + WATER_FLOW_INTERVAL;
+    return;
+  }
+
+  if (now < nextFlowStep)
+    return;
+
+  nextFlowStep = now + WATER_FLOW_INTERVAL;
+
+  std::unordered_set<glm::ivec3> dirtyChunks;
+
+  for (const glm::ivec3 &voxel : waterFlow.step(world))
+    markVoxelDirty(voxel, dirtyChunks);
+
+  remeshDirty(dirtyChunks);
+}
+
+void ChunkSystem::updateViewerInWater(const glm::vec3 &position)
+{
+  const Voxel *voxel = world.getVoxel(
+      static_cast<int>(std::floor(position.x / VOXEL_SIZE)),
+      static_cast<int>(std::floor(position.y / VOXEL_SIZE)),
+      static_cast<int>(std::floor(position.z / VOXEL_SIZE)));
+
+  viewerInWater.store(voxel && voxel->type == BLOCK_WATER, std::memory_order_relaxed);
 }
 
 MeshMemoryStats ChunkSystem::getMeshMemoryStats()
@@ -269,6 +347,8 @@ void ChunkSystem::update()
 
   const glm::vec3 position = getViewerPosition();
   const glm::vec2 viewer{position.x / CHUNK_WORLD_SIZE, position.z / CHUNK_WORLD_SIZE};
+
+  stepWaterFlow();
 
   const auto desiredCells = lodQuadtree.update(viewer);
   const auto deadline = std::chrono::steady_clock::now() + UPDATE_BUDGET;
@@ -299,6 +379,7 @@ void ChunkSystem::update()
   submitMeshRequests(viewer);
   requestMissingCells(desiredCells, viewer);
   flushUploads();
+  updateViewerInWater(position);
 
   std::lock_guard lock(statsMutex);
   meshMemoryStats = meshAllocator.getStats();
@@ -607,6 +688,7 @@ void ChunkSystem::unloadCell(const LodCell &cell)
       deferredRemeshes.erase(chunk->pos);
     }
 
+    waterFlow.dropColumn(cell.x, cell.z);
     world.unloadColumn(cell.x, cell.z);
 
     for (const auto &offset : COLUMN_NEIGHBOR_OFFSETS)

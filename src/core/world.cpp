@@ -127,7 +127,7 @@ bool World::isSolid(int x, int y, int z) const
                     floorMod(y, CHUNK_SIZE) * CHUNK_SIZE +
                     floorMod(z, CHUNK_SIZE);
 
-  return it->second.voxels[index].type != BLOCK_AIR;
+  return isSolidBlock(it->second.voxels[index].type);
 }
 
 Voxel *World::getVoxel(int x, int y, int z)

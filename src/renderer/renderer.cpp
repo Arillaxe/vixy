@@ -17,12 +17,21 @@ static_assert(BLOCK_TEXTURE_COUNT <= MAX_TEXTURES);
 constexpr uint32_t MAX_CHUNK_SLOTS = 100000;
 constexpr uint32_t MAX_DRAW_COUNT = MAX_CHUNK_SLOTS * MAX_DRAWS_PER_CHUNK;
 constexpr uint32_t SHADOW_MAX_DRAW_COUNT = 65536;
-constexpr uint32_t CULL_PASS_COUNT = 1 + SHADOW_CASCADE_COUNT;
-constexpr uint32_t FRAME_DRAW_COUNT = MAX_DRAW_COUNT + SHADOW_MAX_DRAW_COUNT * SHADOW_CASCADE_COUNT;
+constexpr uint32_t WATER_MAX_DRAW_COUNT = MAX_CHUNK_SLOTS;
+constexpr uint32_t CAMERA_PASS = 0;
+constexpr uint32_t WATER_PASS = 1;
+constexpr uint32_t SHADOW_PASS_BASE = 2;
+constexpr uint32_t CULL_PASS_COUNT = SHADOW_PASS_BASE + SHADOW_CASCADE_COUNT;
+constexpr uint32_t FRAME_DRAW_COUNT = MAX_DRAW_COUNT + WATER_MAX_DRAW_COUNT + SHADOW_MAX_DRAW_COUNT * SHADOW_CASCADE_COUNT;
 constexpr uint32_t NO_SLOT = UINT32_MAX;
 constexpr float LOD_FADE_SECONDS = 0.6f;
 constexpr float MAX_DAY_STEP_SECONDS = 0.25f;
 constexpr float TIME_WINDOW_MARGIN = 10.0f;
+constexpr float ANIMATION_TIME_WRAP = 3600.0f;
+constexpr glm::vec3 UNDERWATER_FOG_COLOR{0.04f, 0.17f, 0.30f};
+constexpr float UNDERWATER_FOG_MIN_BRIGHTNESS = 0.08f;
+constexpr float UNDERWATER_FOG_START = 0.0f;
+constexpr float UNDERWATER_FOG_END = 28.0f * VOXEL_SIZE;
 constexpr vk::DeviceSize DRAW_COMMAND_SIZE = sizeof(vk::DrawIndexedIndirectCommand);
 constexpr vk::DeviceSize MAX_DRAW_SIZE = DRAW_COMMAND_SIZE * FRAME_DRAW_COUNT;
 constexpr vk::DeviceSize MAX_INSTANCE_SIZE = sizeof(ChunkInstance) * FRAME_DRAW_COUNT;
@@ -36,12 +45,23 @@ namespace
 {
 	uint32_t passDrawBase(uint32_t frameIndex, uint32_t pass)
 	{
-		return FRAME_DRAW_COUNT * frameIndex + (pass == 0 ? 0 : MAX_DRAW_COUNT + (pass - 1) * SHADOW_MAX_DRAW_COUNT);
+		uint32_t base = 0;
+
+		if (pass >= WATER_PASS)
+			base += MAX_DRAW_COUNT;
+
+		if (pass >= SHADOW_PASS_BASE)
+			base += WATER_MAX_DRAW_COUNT + (pass - SHADOW_PASS_BASE) * SHADOW_MAX_DRAW_COUNT;
+
+		return FRAME_DRAW_COUNT * frameIndex + base;
 	}
 
 	uint32_t passMaxDraws(uint32_t pass)
 	{
-		return pass == 0 ? MAX_DRAW_COUNT : SHADOW_MAX_DRAW_COUNT;
+		if (pass == CAMERA_PASS)
+			return MAX_DRAW_COUNT;
+
+		return pass == WATER_PASS ? WATER_MAX_DRAW_COUNT : SHADOW_MAX_DRAW_COUNT;
 	}
 
 	uint32_t passCountIndex(uint32_t frameIndex, uint32_t pass)
@@ -351,6 +371,7 @@ void Renderer::applyMeshMessages()
 				.minY = hasRange ? allocation.minY : origin.y,
 				.maxY = hasRange ? allocation.maxY : origin.y + CHUNK_SIZE * scale,
 				.dither = fadeIn ? 0.0f : 1.0f,
+				.waterIndexCount = allocation.waterIndexCount,
 		};
 
 		if (slot != NO_SLOT)
@@ -459,11 +480,11 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const Shado
 			vk::PipelineStageFlagBits2::eComputeShader,
 			vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite);
 
-	auto dispatchPass = [&](uint32_t pass, const FrustumCuller &culler, const glm::vec3 &viewPoint, bool directional)
+	auto dispatchPass = [&](uint32_t pass, const FrustumCuller &culler, const glm::vec3 &viewPoint, CullMode mode)
 	{
 		CullPushConstants pushConstants{
 				.viewPoint = viewPoint,
-				.directional = directional ? 1u : 0u,
+				.mode = mode,
 				.slotCount = slotCount,
 				.outputBase = passDrawBase(frameIndex, pass),
 				.countIndex = passCountIndex(frameIndex, pass),
@@ -480,12 +501,15 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const Shado
 
 	float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
 
-	dispatchPass(0, FrustumCuller(camera, aspectRatio), camera.position, false);
+	const FrustumCuller cameraCuller(camera, aspectRatio);
+
+	dispatchPass(CAMERA_PASS, cameraCuller, camera.position, CULL_MODE_CAMERA);
+	dispatchPass(WATER_PASS, cameraCuller, camera.position, CULL_MODE_WATER);
 
 	if (shadowsEnabled)
 	{
 		for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
-			dispatchPass(1 + cascade, FrustumCuller(cascades.cascades[cascade].viewProjection), cascades.lightDirection, true);
+			dispatchPass(SHADOW_PASS_BASE + cascade, FrustumCuller(cascades.cascades[cascade].viewProjection), cascades.lightDirection, CULL_MODE_DIRECTIONAL);
 	}
 
 	memoryBarrier(
@@ -584,9 +608,9 @@ void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const Shado
 		commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<ChunkIndex>::value);
 		commandBuffer.drawIndexedIndirectCount(
 				*indirectBuffer,
-				DRAW_COMMAND_SIZE * passDrawBase(frameIndex, 1 + cascade),
+				DRAW_COMMAND_SIZE * passDrawBase(frameIndex, SHADOW_PASS_BASE + cascade),
 				*drawCountBuffer,
-				sizeof(uint32_t) * passCountIndex(frameIndex, 1 + cascade),
+				sizeof(uint32_t) * passCountIndex(frameIndex, SHADOW_PASS_BASE + cascade),
 				SHADOW_MAX_DRAW_COUNT,
 				sizeof(vk::DrawIndexedIndirectCommand));
 		commandBuffer.endRendering();
@@ -649,6 +673,17 @@ UniformBufferObject Renderer::buildUniforms(const SkyState &sky, const ShadowCas
 	ubo.moonDirection = sky.moonDirection;
 	ubo.cutoutTextureMask = cutoutTextureMask();
 	ubo.sunColor = sky.sunColor;
+	ubo.time = std::fmod(std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count(), ANIMATION_TIME_WRAP);
+	ubo.underwater = underwater ? 1.0f : 0.0f;
+
+	if (underwater)
+	{
+		const float brightness = std::max(glm::dot(sky.horizonColor, glm::vec3(0.3f, 0.6f, 0.1f)), UNDERWATER_FOG_MIN_BRIGHTNESS);
+
+		ubo.fogColor = UNDERWATER_FOG_COLOR * brightness;
+		ubo.fogStart = UNDERWATER_FOG_START;
+		ubo.fogEnd = UNDERWATER_FOG_END;
+	}
 
 	return ubo;
 }
@@ -741,7 +776,7 @@ void Renderer::render()
 			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 			vk::ImageAspectFlagBits::eDepth);
 
-	vk::ClearValue clearColor = vk::ClearColorValue(sky.horizonColor.r, sky.horizonColor.g, sky.horizonColor.b, 1.0f);
+	vk::ClearValue clearColor = vk::ClearColorValue(uniforms.fogColor.r, uniforms.fogColor.g, uniforms.fogColor.b, 1.0f);
 	vk::ClearValue clearDepth = vk::ClearDepthStencilValue(0.0f, 0);
 
 	vk::RenderingAttachmentInfo attachmentInfo = {
@@ -829,10 +864,19 @@ void Renderer::render()
 	commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<ChunkIndex>::value);
 	commandBuffer.drawIndexedIndirectCount(
 			*indirectBuffer,
-			DRAW_COMMAND_SIZE * passDrawBase(frameIndex, 0),
+			DRAW_COMMAND_SIZE * passDrawBase(frameIndex, CAMERA_PASS),
 			*drawCountBuffer,
-			sizeof(uint32_t) * passCountIndex(frameIndex, 0),
+			sizeof(uint32_t) * passCountIndex(frameIndex, CAMERA_PASS),
 			MAX_DRAW_COUNT,
+			sizeof(vk::DrawIndexedIndirectCommand));
+
+	commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getWaterPipeline());
+	commandBuffer.drawIndexedIndirectCount(
+			*indirectBuffer,
+			DRAW_COMMAND_SIZE * passDrawBase(frameIndex, WATER_PASS),
+			*drawCountBuffer,
+			sizeof(uint32_t) * passCountIndex(frameIndex, WATER_PASS),
+			WATER_MAX_DRAW_COUNT,
 			sizeof(vk::DrawIndexedIndirectCommand));
 
 	// GUI

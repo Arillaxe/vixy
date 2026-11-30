@@ -13,6 +13,9 @@ enum BlockTexture : uint32_t
   BLOCK_TEXTURE_OAK_LOG = 4,
   BLOCK_TEXTURE_OAK_LOG_TOP = 5,
   BLOCK_TEXTURE_OAK_LEAVES = 6,
+  BLOCK_TEXTURE_SAND = 7,
+  BLOCK_TEXTURE_WATER_STILL = 8,
+  BLOCK_TEXTURE_WATER_FLOW = 9,
   BLOCK_TEXTURE_COUNT
 };
 
@@ -24,6 +27,9 @@ constexpr std::array<const char *, BLOCK_TEXTURE_COUNT> BLOCK_TEXTURE_PATHS = {
     "textures/oak_log.png",
     "textures/oak_log_top.png",
     "textures/oak_leaves.png",
+    "textures/sand.png",
+    "textures/water still.png",
+    "textures/water flow.png",
 };
 
 enum BlockType : uint32_t
@@ -34,6 +40,8 @@ enum BlockType : uint32_t
   BLOCK_STONE = 3,
   BLOCK_OAK_LOG = 4,
   BLOCK_OAK_LEAVES = 5,
+  BLOCK_SAND = 6,
+  BLOCK_WATER = 7,
   BLOCK_TYPE_COUNT
 };
 
@@ -54,16 +62,23 @@ constexpr std::array<BlockFaceTextures, BLOCK_TYPE_COUNT> BLOCK_FACE_TEXTURES = 
     {BLOCK_TEXTURE_STONE, BLOCK_TEXTURE_STONE, BLOCK_TEXTURE_STONE, BLOCK_TEXTURE_STONE},
     {BLOCK_TEXTURE_OAK_LOG_TOP, BLOCK_TEXTURE_OAK_LOG_TOP, BLOCK_TEXTURE_OAK_LOG, BLOCK_TEXTURE_OAK_LOG},
     {BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES},
+    {BLOCK_TEXTURE_SAND, BLOCK_TEXTURE_SAND, BLOCK_TEXTURE_SAND, BLOCK_TEXTURE_SAND},
+    {BLOCK_TEXTURE_WATER_STILL, BLOCK_TEXTURE_WATER_STILL, BLOCK_TEXTURE_WATER_FLOW, BLOCK_TEXTURE_WATER_FLOW},
 }};
 
 constexpr bool isOpaqueBlock(uint32_t type)
 {
-  return type != BLOCK_AIR && type != BLOCK_OAK_LEAVES;
+  return type != BLOCK_AIR && type != BLOCK_OAK_LEAVES && type != BLOCK_WATER;
 }
 
 constexpr bool isTerrainBlock(uint32_t type)
 {
-  return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE;
+  return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE || type == BLOCK_SAND;
+}
+
+constexpr bool isSolidBlock(uint32_t type)
+{
+  return type != BLOCK_AIR && type != BLOCK_WATER;
 }
 
 constexpr bool isCutoutTexture(uint32_t texture)

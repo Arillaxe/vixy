@@ -34,7 +34,9 @@ struct UniformBufferObject
   glm::vec3 moonDirection;
   uint32_t cutoutTextureMask;
   glm::vec3 sunColor;
-  float padding;
+  float time;
+  float underwater;
+  float padding[3];
 };
 
 static_assert(SHADOW_CASCADE_COUNT == 4);
@@ -65,6 +67,8 @@ static_assert(offsetof(UniformBufferObject, shadowsEnabled) == 620);
 static_assert(offsetof(UniformBufferObject, moonDirection) == 624);
 static_assert(offsetof(UniformBufferObject, cutoutTextureMask) == 636);
 static_assert(offsetof(UniformBufferObject, sunColor) == 640);
-static_assert(sizeof(UniformBufferObject) == 656);
+static_assert(offsetof(UniformBufferObject, time) == 652);
+static_assert(offsetof(UniformBufferObject, underwater) == 656);
+static_assert(sizeof(UniformBufferObject) == 672);
 
 #endif // UBO_HPP

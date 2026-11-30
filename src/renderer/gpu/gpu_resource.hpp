@@ -24,12 +24,13 @@ private:
       vk::PipelineStageFlags2 srcStageMask,
       vk::PipelineStageFlags2 dstStageMask,
       vk::ImageAspectFlags imageAspectFlags,
-      uint32_t mipLevels = 1);
+      uint32_t mipLevels = 1,
+      uint32_t layerCount = 1);
 
 public:
   GpuResource(GpuContext &context, GpuCommand &command);
 
-  vk::raii::ImageView createImageView(vk::Image const &image, vk::Format format, vk::ImageAspectFlagBits aspectFlags, uint32_t mipLevels) const;
+  vk::raii::ImageView createImageView(vk::Image const &image, vk::Format format, vk::ImageAspectFlagBits aspectFlags, uint32_t mipLevels, uint32_t layerCount = 1, vk::ImageViewType viewType = vk::ImageViewType::e2D) const;
   vk::raii::Buffer createBuffer(vk::DeviceSize size, vk::BufferUsageFlags usage, bool shared = false);
   vk::raii::DeviceMemory getBufferMemory(vk::raii::Buffer &buffer, vk::MemoryPropertyFlags properties);
   vk::raii::DeviceMemory getImageMemory(vk::raii::Image &image, vk::MemoryPropertyFlags properties);
@@ -41,9 +42,10 @@ public:
       vk::SampleCountFlagBits numSamples,
       vk::Format format,
       vk::ImageTiling tiling,
-      vk::ImageUsageFlags usage);
+      vk::ImageUsageFlags usage,
+      uint32_t arrayLayers = 1);
   void copyBufferEx(vk::raii::Buffer &srcBuffer, vk::raii::Buffer &dstBuffer, vk::BufferCopy copyParams);
-  void uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, const std::vector<vk::Extent2D> &mipExtents);
+  void uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, const std::vector<vk::Extent2D> &mipExtents, uint32_t layerCount = 1);
 
   vk::raii::DescriptorPool &getDescriptorPool() { return descriptorPool; }
   GpuContext &getContext() { return gpuContext; }

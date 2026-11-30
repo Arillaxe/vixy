@@ -140,6 +140,26 @@ float alphaCoverage(const MipLevel &level, float alphaScale)
   return static_cast<float>(covered) / static_cast<float>(texelCount);
 }
 
+int animationFrameCount(int width, int height)
+{
+  return height > width && height % width == 0 ? height / width : 1;
+}
+
+std::vector<std::vector<MipLevel>> buildFrameMipChains(int width, int height, const uint8_t *rgba)
+{
+  const int frameCount = animationFrameCount(width, height);
+  const int frameHeight = height / frameCount;
+  const size_t frameBytes = static_cast<size_t>(width) * frameHeight * 4;
+  std::vector<std::vector<MipLevel>> frames;
+
+  frames.reserve(static_cast<size_t>(frameCount));
+
+  for (int frame = 0; frame < frameCount; ++frame)
+    frames.push_back(buildMipChain(width, frameHeight, rgba + frameBytes * static_cast<size_t>(frame)));
+
+  return frames;
+}
+
 std::vector<MipLevel> buildMipChain(int width, int height, const uint8_t *rgba)
 {
   assert(width > 0 && height > 0);

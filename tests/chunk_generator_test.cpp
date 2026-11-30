@@ -110,9 +110,9 @@ TEST_CASE("generated column has grass, dirt and stone layers")
 {
   ChunkGenerator generator(1);
   Heightmap heightmap;
-  heightmap.heights.fill(20);
+  heightmap.heights.fill(52);
 
-  Chunk chunk = generator.generateChunk(0, 1, 0, heightmap);
+  Chunk chunk = generator.generateChunk(0, 3, 0, heightmap);
 
   CHECK(chunk.getVoxel(4, 4, 4).type == BLOCK_GRASS);
   CHECK(chunk.getVoxel(4, 3, 4).type == BLOCK_DIRT);
@@ -127,10 +127,10 @@ TEST_CASE("steep drops and high peaks are bare stone")
 {
   ChunkGenerator generator(1);
   Heightmap heightmap;
-  heightmap.heights.fill(20);
-  heightmap.at(8, 8) = 25;
+  heightmap.heights.fill(52);
+  heightmap.at(8, 8) = 57;
 
-  Chunk chunk = generator.generateChunk(0, 1, 0, heightmap);
+  Chunk chunk = generator.generateChunk(0, 3, 0, heightmap);
 
   CHECK(chunk.getVoxel(8, 9, 8).type == BLOCK_STONE);
   CHECK(chunk.getVoxel(8, 8, 8).type == BLOCK_STONE);

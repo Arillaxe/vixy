@@ -63,13 +63,13 @@ vk::raii::DescriptorPool GpuResource::createDescriptorPool()
   return vk::raii::DescriptorPool(gpuContext.getDevice(), poolInfo);
 }
 
-vk::raii::ImageView GpuResource::createImageView(vk::Image const &image, vk::Format format, vk::ImageAspectFlagBits aspectFlags, uint32_t mipLevels) const
+vk::raii::ImageView GpuResource::createImageView(vk::Image const &image, vk::Format format, vk::ImageAspectFlagBits aspectFlags, uint32_t mipLevels, uint32_t layerCount, vk::ImageViewType viewType) const
 {
   vk::ImageViewCreateInfo viewInfo{
       .image = image,
-      .viewType = vk::ImageViewType::e2D,
+      .viewType = viewType,
       .format = format,
-      .subresourceRange = {.aspectMask = aspectFlags, .baseMipLevel = 0, .levelCount = mipLevels, .baseArrayLayer = 0, .layerCount = 1},
+      .subresourceRange = {.aspectMask = aspectFlags, .baseMipLevel = 0, .levelCount = mipLevels, .baseArrayLayer = 0, .layerCount = layerCount},
   };
 
   return vk::raii::ImageView(gpuContext.getDevice(), viewInfo);
@@ -139,14 +139,15 @@ vk::raii::Image GpuResource::createImage(
     vk::SampleCountFlagBits numSamples,
     vk::Format format,
     vk::ImageTiling tiling,
-    vk::ImageUsageFlags usage)
+    vk::ImageUsageFlags usage,
+    uint32_t arrayLayers)
 {
   vk::ImageCreateInfo imageInfo{
       .imageType = vk::ImageType::e2D,
       .format = format,
       .extent = {width, height, 1},
       .mipLevels = mipLevels,
-      .arrayLayers = 1,
+      .arrayLayers = arrayLayers,
       .samples = numSamples,
       .tiling = tiling,
       .usage = usage,
@@ -166,7 +167,8 @@ void GpuResource::transitionImageLayout(
     vk::PipelineStageFlags2 srcStageMask,
     vk::PipelineStageFlags2 dstStageMask,
     vk::ImageAspectFlags imageAspectFlags,
-    uint32_t mipLevels)
+    uint32_t mipLevels,
+    uint32_t layerCount)
 {
   vk::ImageMemoryBarrier2 barrier = {
       .srcStageMask = srcStageMask,
@@ -183,7 +185,7 @@ void GpuResource::transitionImageLayout(
           .baseMipLevel = 0,
           .levelCount = mipLevels,
           .baseArrayLayer = 0,
-          .layerCount = 1,
+          .layerCount = layerCount,
       },
   };
 
@@ -196,34 +198,37 @@ void GpuResource::transitionImageLayout(
   commandBuffer.pipelineBarrier2(dependencyInfo);
 }
 
-void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, const std::vector<vk::Extent2D> &mipExtents)
+void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &image, const std::vector<vk::Extent2D> &mipExtents, uint32_t layerCount)
 {
   const uint32_t mipLevels = static_cast<uint32_t>(mipExtents.size());
   std::vector<vk::BufferImageCopy> regions;
   vk::DeviceSize offset = 0;
 
-  for (uint32_t level = 0; level < mipLevels; ++level)
+  for (uint32_t layer = 0; layer < layerCount; ++layer)
   {
-    const vk::Extent2D &extent = mipExtents[level];
+    for (uint32_t level = 0; level < mipLevels; ++level)
+    {
+      const vk::Extent2D &extent = mipExtents[level];
 
-    regions.push_back(vk::BufferImageCopy{
-        .bufferOffset = offset,
-        .bufferRowLength = 0,
-        .bufferImageHeight = 0,
+      regions.push_back(vk::BufferImageCopy{
+          .bufferOffset = offset,
+          .bufferRowLength = 0,
+          .bufferImageHeight = 0,
 
-        .imageSubresource = {
-            .aspectMask = vk::ImageAspectFlagBits::eColor,
-            .mipLevel = level,
-            .baseArrayLayer = 0,
-            .layerCount = 1,
-        },
+          .imageSubresource = {
+              .aspectMask = vk::ImageAspectFlagBits::eColor,
+              .mipLevel = level,
+              .baseArrayLayer = layer,
+              .layerCount = 1,
+          },
 
-        .imageOffset = {0, 0, 0},
+          .imageOffset = {0, 0, 0},
 
-        .imageExtent = {extent.width, extent.height, 1},
-    });
+          .imageExtent = {extent.width, extent.height, 1},
+      });
 
-    offset += static_cast<vk::DeviceSize>(extent.width) * extent.height * 4;
+      offset += static_cast<vk::DeviceSize>(extent.width) * extent.height * 4;
+    }
   }
 
   auto record = [&](vk::raii::CommandBuffer &commandBuffer)
@@ -238,7 +243,8 @@ void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &
         vk::PipelineStageFlagBits2::eTopOfPipe,
         vk::PipelineStageFlagBits2::eTransfer,
         vk::ImageAspectFlagBits::eColor,
-        mipLevels);
+        mipLevels,
+        layerCount);
 
     commandBuffer.copyBufferToImage(
         *stagingBuffer,
@@ -256,7 +262,8 @@ void GpuResource::uploadImage(vk::raii::Buffer &stagingBuffer, vk::raii::Image &
         vk::PipelineStageFlagBits2::eTransfer,
         vk::PipelineStageFlagBits2::eFragmentShader,
         vk::ImageAspectFlagBits::eColor,
-        mipLevels);
+        mipLevels,
+        layerCount);
   };
 
   gpuCommand.submitSingleTimeCommands(record, true);

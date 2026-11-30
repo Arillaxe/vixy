@@ -42,11 +42,15 @@ struct UniformBuffer {
     float3 moonDirection;
     uint cutoutTextureMask;
     float3 sunColor;
-    float padding;
+    float time;
+    float underwater;
+    float padding0;
+    float padding1;
+    float padding2;
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<UniformBuffer> ubo;
-[[vk::binding(1, 0)]] uniform Sampler2D textures[4096];
+[[vk::binding(1, 0)]] uniform Sampler2DArray textures[4096];
 [[vk::binding(2, 0)]] Sampler2DArrayShadow shadowMap;
 
 struct VSOutput {
@@ -68,6 +72,15 @@ struct ShadowVSOutput {
     float4 pos : SV_Position;
     float2 fragTexCoord;
     float3 worldPos;
+    nointerpolation uint32_t textureId;
+    nointerpolation float dither;
+};
+
+struct WaterVSOutput {
+    float4 pos : SV_Position;
+    float2 fragTexCoord;
+    float3 worldPos;
+    nointerpolation float3 faceNormal;
     nointerpolation uint32_t textureId;
     nointerpolation float dither;
 };
@@ -134,6 +147,15 @@ static const float SUN_GLOW_STRENGTH = 0.35;
 static const float STAR_GRID = 200.0;
 static const uint STAR_DENSITY = 10;
 static const float STAR_SIZE = 0.0012;
+static const float WATER_FRAMES_PER_SECOND = 12.0;
+static const float3 WATER_TINT = float3(0.02, 0.11, 0.30);
+static const float WATER_TEXTURE_BRIGHTNESS = 0.42;
+static const float WATER_TEXTURE_CONTRAST = 0.6;
+static const float WATER_OPACITY = 0.78;
+static const float WATER_GRAZING_POWER = 3.0;
+static const float WATER_FRESNEL_BASE = 0.02;
+static const float WATER_FRESNEL_POWER = 5.0;
+static const float WATER_REFLECTION_STRENGTH = 0.8;
 
 float unpackHeight(uint textureId) {
     return float((textureId >> BAND_TEXTURE_SHIFT) & HEIGHT_MASK) / HEIGHT_SCALE - HEIGHT_OFFSET;
@@ -248,6 +270,13 @@ bool ditherVisible(float2 pixel, float dither) {
     return dither >= 0.0 ? noise < dither : noise >= dither + 1.0;
 }
 
+float fogAt(float3 worldPos) {
+    float3 offset = worldPos - ubo.cameraPosition;
+    float distance = ubo.underwater > 0.5 ? length(offset) : length(offset.xz);
+
+    return smoothstep(ubo.fogStart, ubo.fogEnd, distance);
+}
+
 float detailFadeAt(float3 worldPos) {
     float distance = length(worldPos.xz - ubo.cameraPosition.xz);
     return smoothstep(ubo.detailFadeStart, ubo.detailFadeEnd, distance);
@@ -335,6 +364,21 @@ VSOutput vertMain(ChunkVSInput input) {
 }
 
 [shader("vertex")]
+WaterVSOutput waterVertMain(ChunkVSInput input) {
+    WaterVSOutput output;
+    ChunkSurface surface = decodeChunk(input);
+
+    output.pos = mul(ubo.proj, mul(ubo.view, float4(surface.worldPos, 1)));
+    output.worldPos = surface.worldPos;
+    output.fragTexCoord = faceUv(surface.worldPos, surface.uvFace);
+    output.faceNormal = faceNormals[surface.uvFace];
+    output.textureId = input.textureId;
+    output.dither = input.dither;
+
+    return output;
+}
+
+[shader("vertex")]
 VSOutput entityVertMain(VSInput input) {
     VSOutput output;
 
@@ -371,13 +415,13 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
             textureId = vertIn.band - 1;
     }
 
-    Sampler2D tex = textures[NonUniformResourceIndex(textureId)];
-    float distance = length(vertIn.worldPos.xz - ubo.cameraPosition.xz);
-    float4 texel = tex.Sample(vertIn.fragTexCoord);
-    float detailFade = smoothstep(ubo.detailFadeStart, ubo.detailFadeEnd, distance);
+    Sampler2DArray tex = textures[NonUniformResourceIndex(textureId)];
+    float3 uv = float3(vertIn.fragTexCoord, 0.0);
+    float4 texel = tex.Sample(uv);
+    float detailFade = detailFadeAt(vertIn.worldPos);
 
     if (detailFade > 0.0)
-        texel = lerp(texel, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL), detailFade);
+        texel = lerp(texel, tex.SampleLevel(uv, MAX_MIP_LEVEL), detailFade);
 
     if (texel.a < 0.5)
         discard;
@@ -393,9 +437,51 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
         color.rgb *= 1.0 + detailFade * float3(brightness + hue, brightness, brightness - hue);
     }
 
-    float fog = smoothstep(ubo.fogStart, ubo.fogEnd, distance);
+    return float4(lerp(color.rgb, ubo.fogColor, fogAt(vertIn.worldPos)), color.a);
+}
 
-    return float4(lerp(color.rgb, ubo.fogColor, fog), color.a);
+[shader("fragment")]
+float4 waterFragMain(WaterVSOutput vertIn) : SV_Target {
+    if (!ditherVisible(vertIn.pos.xy, vertIn.dither))
+        discard;
+
+    Sampler2DArray tex = textures[NonUniformResourceIndex(vertIn.textureId & TEXTURE_MASK)];
+    uint width;
+    uint height;
+    uint layers;
+    uint levels;
+    tex.GetDimensions(0, width, height, layers, levels);
+
+    float frame = float(uint(ubo.time * WATER_FRAMES_PER_SECOND) % max(layers, 1u));
+    float3 uv = float3(vertIn.fragTexCoord, frame);
+    float shade = tex.Sample(uv).r;
+    float detailFade = detailFadeAt(vertIn.worldPos);
+
+    if (detailFade > 0.0)
+        shade = lerp(shade, tex.SampleLevel(uv, MAX_MIP_LEVEL).r, detailFade);
+
+    float3 toCamera = normalize(ubo.cameraPosition - vertIn.worldPos);
+    float3 normal = vertIn.faceNormal;
+
+    if (dot(normal, toCamera) < 0.0)
+        normal = -normal;
+
+    float3 albedo = WATER_TINT * lerp(1.0, shade / WATER_TEXTURE_BRIGHTNESS, WATER_TEXTURE_CONTRAST);
+    float3 lit = albedo * lighting(vertIn.worldPos, normal, normal, 1.0);
+
+    float facing = saturate(dot(normal, toCamera));
+    float fresnel = WATER_FRESNEL_BASE + (1.0 - WATER_FRESNEL_BASE) * pow(1.0 - facing, WATER_FRESNEL_POWER);
+    float3 reflected = reflect(-toCamera, normal);
+    float3 sky = lerp(ubo.fogColor, ubo.zenithColor, sqrt(saturate(reflected.y)));
+
+    if (ubo.underwater > 0.5)
+        sky = ubo.fogColor;
+
+    float reflection = fresnel * WATER_REFLECTION_STRENGTH;
+    float3 color = lerp(lit, sky, reflection);
+    float alpha = lerp(WATER_OPACITY, 1.0, saturate(pow(1.0 - facing, WATER_GRAZING_POWER) + reflection));
+
+    return float4(lerp(color, ubo.fogColor, fogAt(vertIn.worldPos)), alpha);
 }
 
 [shader("vertex")]
@@ -422,10 +508,11 @@ void shadowFragMain(ShadowVSOutput vertIn) {
     if (textureId >= CUTOUT_MASK_BITS || ((ubo.cutoutTextureMask >> textureId) & 1u) == 0)
         return;
 
-    Sampler2D tex = textures[NonUniformResourceIndex(textureId)];
+    Sampler2DArray tex = textures[NonUniformResourceIndex(textureId)];
     float distance = length(vertIn.worldPos.xz - ubo.cameraPosition.xz);
     float mip = max(log2(max(distance, 1.0) / SHADOW_ALPHA_MIP_DISTANCE), 0.0);
-    float alpha = lerp(tex.SampleLevel(vertIn.fragTexCoord, mip).a, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL).a, detailFadeAt(vertIn.worldPos));
+    float3 uv = float3(vertIn.fragTexCoord, 0.0);
+    float alpha = lerp(tex.SampleLevel(uv, mip).a, tex.SampleLevel(uv, MAX_MIP_LEVEL).a, detailFadeAt(vertIn.worldPos));
 
     if (alpha < 0.5)
         discard;
@@ -466,6 +553,9 @@ SkyVSOutput skyVertMain(uint vertexId : SV_VertexID) {
 
 [shader("fragment")]
 float4 skyFragMain(SkyVSOutput vertIn) : SV_Target {
+    if (ubo.underwater > 0.5)
+        return float4(ubo.fogColor, 1.0);
+
     float4 point = mul(ubo.skyMatrix, float4(vertIn.ndc, 1.0, 1.0));
     float3 direction = normalize(point.xyz / point.w);
     float up = direction.y;

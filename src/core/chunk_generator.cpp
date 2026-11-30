@@ -49,6 +49,26 @@ namespace
 
   constexpr int DIRT_DEPTH = 3;
 
+  constexpr double RIVER_FREQUENCY = 0.0009;
+  constexpr int RIVER_OCTAVES = 2;
+  constexpr double RIVER_OFFSET = 15000.43;
+  constexpr double RIVER_WARP_FREQUENCY = 0.004;
+  constexpr double RIVER_WARP_AMPLITUDE = 40.0;
+  constexpr double RIVER_WARP_X_OFFSET = 17000.19;
+  constexpr double RIVER_WARP_Z_OFFSET = 19000.77;
+  constexpr double RIVER_MIN_GRADIENT = 0.0002;
+  constexpr double RIVER_HALF_WIDTH = 7.0;
+  constexpr double RIVER_BANK_WIDTH = 30.0;
+  constexpr double RIVER_DEPTH = 4.0;
+  constexpr double RIVER_HIGHLAND_START = 52.0;
+  constexpr double RIVER_HIGHLAND_END = 95.0;
+  constexpr double RIVER_HIGHLAND_RISE = 30.0;
+  constexpr double RIVER_HIGHLAND_NARROWING = 0.6;
+  constexpr double RIVER_HIGHLAND_BANK_NARROWING = 0.5;
+  constexpr double RIVER_FADE_START = 0.7;
+  constexpr double COAST_FLATTEN_RANGE = 6.0;
+  constexpr double COAST_MIN_SLOPE = 0.5;
+
   constexpr int TREE_CELL_MARGIN = 1;
   constexpr int TREE_JITTER = TREE_CELL_SIZE - 2 * TREE_CELL_MARGIN;
   constexpr int TREE_MIN_TRUNK_HEIGHT = 4;
@@ -108,6 +128,17 @@ namespace
     double t = std::clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
 
     return t * t * (3.0 - 2.0 * t);
+  }
+
+  double shapeCoast(double height)
+  {
+    const double offset = height - WATER_LEVEL;
+    const double distance = std::abs(offset);
+
+    if (distance >= COAST_FLATTEN_RANGE)
+      return height;
+
+    return WATER_LEVEL + offset * (COAST_MIN_SLOPE + (1.0 - COAST_MIN_SLOPE) * smoothstep(0.0, COAST_FLATTEN_RANGE, distance));
   }
 
   double centralDifference(double before, double after)
@@ -200,6 +231,15 @@ namespace
 int quantizeColumnTop(int height, int quantum)
 {
   return quantum * floorDiv(height + 1 + quantum / 2, quantum);
+}
+
+int quantizeSurfaceTop(int height, int quantum)
+{
+  assert(WATER_LEVEL % quantum == 0);
+
+  const int top = quantizeColumnTop(height, quantum);
+
+  return height + 1 < WATER_LEVEL ? std::min(top, WATER_LEVEL - quantum) : top;
 }
 
 bool isRockyColumn(int coarseHeight, int drop, int step)
@@ -552,9 +592,63 @@ double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &
   return height;
 }
 
+double ChunkGenerator::getRiverDistance(int x, int z) const
+{
+  const double warpX = perlin.noise2D(x * RIVER_WARP_FREQUENCY + RIVER_WARP_X_OFFSET, z * RIVER_WARP_FREQUENCY + RIVER_WARP_X_OFFSET);
+  const double warpZ = perlin.noise2D(x * RIVER_WARP_FREQUENCY + RIVER_WARP_Z_OFFSET, z * RIVER_WARP_FREQUENCY + RIVER_WARP_Z_OFFSET);
+  const double sampleX = x + warpX * RIVER_WARP_AMPLITUDE;
+  const double sampleZ = z + warpZ * RIVER_WARP_AMPLITUDE;
+
+  auto river = [this](double px, double pz)
+  {
+    return perlin.normalizedOctave2D(px * RIVER_FREQUENCY + RIVER_OFFSET, pz * RIVER_FREQUENCY + RIVER_OFFSET, RIVER_OCTAVES);
+  };
+
+  const double value = river(sampleX, sampleZ);
+  const double gradientX = river(sampleX + 1.0, sampleZ) - value;
+  const double gradientZ = river(sampleX, sampleZ + 1.0) - value;
+  const double gradient = std::sqrt(gradientX * gradientX + gradientZ * gradientZ);
+
+  return std::abs(value) / std::max(gradient, RIVER_MIN_GRADIENT);
+}
+
+double ChunkGenerator::riverValley(int x, int z, double base, double height) const
+{
+  const double highland = smoothstep(RIVER_HIGHLAND_START, RIVER_HIGHLAND_END, base);
+  const double strength = 1.0 - smoothstep(RIVER_FADE_START, 1.0, highland);
+
+  if (strength <= 0.0)
+    return height;
+
+  const double halfWidth = RIVER_HALF_WIDTH * (1.0 - RIVER_HIGHLAND_NARROWING * highland);
+  const double bankWidth = RIVER_BANK_WIDTH * (1.0 - RIVER_HIGHLAND_BANK_NARROWING * highland);
+  const double distance = getRiverDistance(x, z);
+
+  if (distance >= halfWidth + bankWidth)
+    return height;
+
+  const double bank = WATER_LEVEL + highland * RIVER_HIGHLAND_RISE;
+  const double bed = bank - RIVER_DEPTH - 1.0;
+  double valley;
+
+  if (distance < halfWidth)
+  {
+    const double t = distance / halfWidth;
+    valley = bed + (bank - bed) * t * t;
+  }
+  else
+  {
+    valley = bank + (height - bank) * smoothstep(0.0, bankWidth, distance - halfWidth);
+  }
+
+  return height + (std::min(height, valley) - height) * strength;
+}
+
 int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &gradient) const
 {
-  return std::clamp(static_cast<int>(std::floor(surfaceHeight(x, z, base, gradient))), 1, MAX_WORLD_HEIGHT - 2);
+  const double height = riverValley(x, z, base, shapeCoast(surfaceHeight(x, z, base, gradient)));
+
+  return std::clamp(static_cast<int>(std::floor(height)), 1, MAX_WORLD_HEIGHT - 2);
 }
 
 double ChunkGenerator::forestCover(int x, int z) const
@@ -703,7 +797,7 @@ Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step) con
     {
       const int height = sampler.height(originX + localX * step, originZ + localZ * step);
 
-      heightmap.at(localX, localZ) = quantizeColumnTop(height, step) / step - 1;
+      heightmap.at(localX, localZ) = quantizeSurfaceTop(height, step) / step - 1;
     }
   }
 
@@ -732,7 +826,7 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
     {
       const int height = sampler.height(originX + columnX * width + HEIGHTFIELD_SAMPLE_OFFSET, originZ + columnZ * width + HEIGHTFIELD_SAMPLE_OFFSET);
 
-      cell.tops[HeightfieldCell::index(columnX, columnZ)] = quantizeColumnTop(height, width);
+      cell.tops[HeightfieldCell::index(columnX, columnZ)] = quantizeSurfaceTop(height, width);
     }
   }
 
@@ -758,7 +852,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
   const int height = heights[0];
   const int drop = std::max({height - heights[1], height - heights[2], height - heights[3], height - heights[4]});
 
-  if (drop >= STEEP_DROP || height >= ROCK_LINE)
+  if (drop >= STEEP_DROP || height >= ROCK_LINE || isSandColumnTop(height + 1))
     return std::nullopt;
 
   return Tree{
@@ -849,6 +943,9 @@ std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, c
   for (const Tree &tree : trees)
     highest = std::max(highest, floorDiv(tree.top(), step));
 
+  if (isWaterCell(lowest + 1, step))
+    highest = std::max(highest, waterTopCell(step));
+
   std::vector<int> chunkYs;
 
   for (int y = floorDiv(lowest, CHUNK_SIZE); y <= floorDiv(highest, CHUNK_SIZE); ++y)
@@ -881,6 +978,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
       });
 
       bool rocky = isRockyColumn(worldHeight, drop, step);
+      BlockType surface = isSandColumnTop((worldHeight + 1) * step) ? BLOCK_SAND : BLOCK_GRASS;
 
       for (int localY = 0; localY < CHUNK_SIZE; ++localY)
       {
@@ -890,14 +988,18 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
 
         if (worldY > worldHeight)
         {
-          voxel.type = BLOCK_AIR;
+          voxel.type = isWaterCell(worldY, step) ? BLOCK_WATER : BLOCK_AIR;
+
+          if (voxel.type != BLOCK_AIR)
+            ++chunk.voxelCount;
+
           continue;
         }
 
         if (rocky || (worldHeight - worldY) * step >= DIRT_DEPTH)
           voxel.type = BLOCK_STONE;
         else if (worldY == worldHeight)
-          voxel.type = BLOCK_GRASS;
+          voxel.type = surface;
         else
           voxel.type = BLOCK_DIRT;
 

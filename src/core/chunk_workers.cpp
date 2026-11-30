@@ -3,12 +3,22 @@
 
 namespace
 {
-  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY, const Chunk *above, const Chunk *below)
+  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY, int step, const Chunk *above, const Chunk *below)
   {
     ChunkBorders borders{};
 
     const int aboveY = (chunkY + 1) * CHUNK_SIZE;
     const int belowY = chunkY * CHUNK_SIZE - 1;
+
+    auto filled = [&](int x, int y, int z)
+    {
+      return y <= heightmap.at(x, z) || isWaterCell(y, step);
+    };
+
+    auto verticalFilled = [&](const Chunk *neighbor, int x, int y, int z, int localY)
+    {
+      return neighbor ? neighbor->voxels[x * CHUNK_SIZE * CHUNK_SIZE + localY * CHUNK_SIZE + z].type != BLOCK_AIR : filled(x, y, z);
+    };
 
     for (int x = 0; x < CHUNK_SIZE; x++)
     {
@@ -21,6 +31,28 @@ namespace
           borders.faces[FACE_POS_Y][x] |= bit;
         if (belowY <= height)
           borders.faces[FACE_NEG_Y][x] |= bit;
+        if (verticalFilled(above, x, aboveY, z, 0))
+          borders.filled[FACE_POS_Y][x] |= bit;
+        if (verticalFilled(below, x, belowY, z, CHUNK_SIZE - 1))
+          borders.filled[FACE_NEG_Y][x] |= bit;
+      }
+    }
+
+    for (int i = 0; i < CHUNK_SIZE; i++)
+    {
+      for (int j = 0; j < CHUNK_SIZE; j++)
+      {
+        const int bottom = chunkY * CHUNK_SIZE;
+        const uint16_t bit = static_cast<uint16_t>(1u << j);
+
+        if (filled(CHUNK_SIZE, bottom + i, j))
+          borders.filled[FACE_POS_X][i] |= bit;
+        if (filled(-1, bottom + i, j))
+          borders.filled[FACE_NEG_X][i] |= bit;
+        if (filled(i, bottom + j, CHUNK_SIZE))
+          borders.filled[FACE_POS_Z][i] |= bit;
+        if (filled(i, bottom + j, -1))
+          borders.filled[FACE_NEG_Z][i] |= bit;
       }
     }
 
@@ -40,7 +72,7 @@ namespace
 
           const Chunk *neighbor = !inside ? nullptr : y < 0 ? below
                                                             : above;
-          const bool occluded = neighbor ? neighbor->voxels[x * CHUNK_SIZE * CHUNK_SIZE + (y < 0 ? CHUNK_SIZE - 1 : 0) * CHUNK_SIZE + z].type != BLOCK_AIR
+          const bool occluded = neighbor ? isSolidBlock(neighbor->voxels[x * CHUNK_SIZE * CHUNK_SIZE + (y < 0 ? CHUNK_SIZE - 1 : 0) * CHUNK_SIZE + z].type)
                                          : chunkY * CHUNK_SIZE + y <= height;
 
           if (occluded)
@@ -95,7 +127,7 @@ namespace
     for (Chunk &chunk : chunks)
     {
       const int y = chunk.pos.y;
-      meshes.push_back({y, meshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y, chunkAt(y + 1), chunkAt(y - 1)), smoothHeights)});
+      meshes.push_back({y, meshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y, step, chunkAt(y + 1), chunkAt(y - 1)), smoothHeights)});
     }
 
     return meshes;

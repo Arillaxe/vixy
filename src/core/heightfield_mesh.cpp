@@ -73,16 +73,17 @@ namespace
   private:
     std::vector<ChunkVertex> vertices;
     std::array<std::vector<uint32_t>, DIRECTION_COUNT> indices;
+    std::vector<uint32_t> waterIndices;
     float minHeight = 0.0f;
     float maxHeight = 0.0f;
     bool hasHeight = false;
 
   public:
-    void quad(uint32_t direction, const std::array<ChunkVertex, 4> &corners, const std::array<glm::vec3, 3> &positions, const std::array<float, 4> &heights)
+    void quad(uint32_t direction, const std::array<ChunkVertex, 4> &corners, const std::array<glm::vec3, 3> &positions, const std::array<float, 4> &heights, bool water = false)
     {
       const uint32_t base = static_cast<uint32_t>(vertices.size());
       const glm::vec3 winding = glm::cross(positions[2] - positions[0], positions[1] - positions[0]);
-      std::vector<uint32_t> &bucket = indices[direction];
+      std::vector<uint32_t> &bucket = water ? waterIndices : indices[direction];
       const bool flip = flipsQuadDiagonal(
           ChunkVertex::ao(corners[0].textureId),
           ChunkVertex::ao(corners[1].textureId),
@@ -125,6 +126,9 @@ namespace
         mesh.faceIndexCounts[direction] = static_cast<uint32_t>(indices[direction].size());
         mesh.indices.insert(mesh.indices.end(), indices[direction].begin(), indices[direction].end());
       }
+
+      mesh.waterIndexCount = static_cast<uint32_t>(waterIndices.size());
+      mesh.indices.insert(mesh.indices.end(), waterIndices.begin(), waterIndices.end());
 
       mesh.minY = minHeight * VOXEL_SIZE;
       mesh.maxY = maxHeight * VOXEL_SIZE;
@@ -245,9 +249,12 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       rocky[x * N + z] = isRockyHeightfieldColumn(cell, x, z);
   }
 
-  auto isRocky = [&rocky](int x, int z)
+  auto surfaceBlock = [&](int x, int z)
   {
-    return rocky[x * N + z];
+    if (rocky[x * N + z])
+      return BLOCK_STONE;
+
+    return isSandColumnTop(cell.top(x, z)) ? BLOCK_SAND : BLOCK_GRASS;
   };
 
   MeshBuilder builder;
@@ -272,7 +279,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
   auto topTexture = [&](int x, int z)
   {
-    return static_cast<uint32_t>(BLOCK_FACE_TEXTURES[isRocky(x, z) ? BLOCK_STONE : BLOCK_GRASS].top);
+    return static_cast<uint32_t>(BLOCK_FACE_TEXTURES[surfaceBlock(x, z)].top);
   };
 
   auto sameTop = [&](int x, int z, int height, uint32_t texture, uint32_t key)
@@ -331,13 +338,66 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     }
   }
 
+  std::array<bool, N * N> waterMerged{};
+  const uint32_t waterTexture = BLOCK_FACE_TEXTURES[BLOCK_WATER].top;
+  const float waterHeight = static_cast<float>(WATER_LEVEL);
+
+  auto isWaterColumn = [&](int x, int z)
+  {
+    return !waterMerged[x * N + z] && cell.top(x, z) < WATER_LEVEL;
+  };
+
+  for (int x = 0; x < N; ++x)
+  {
+    for (int z = 0; z < N; ++z)
+    {
+      if (!isWaterColumn(x, z))
+        continue;
+
+      int endZ = z + 1;
+
+      while (endZ < N && isWaterColumn(x, endZ))
+        ++endZ;
+
+      int endX = x + 1;
+
+      while (endX < N)
+      {
+        bool rowMatches = true;
+
+        for (int k = z; k < endZ && rowMatches; ++k)
+          rowMatches = isWaterColumn(endX, k);
+
+        if (!rowMatches)
+          break;
+
+        ++endX;
+      }
+
+      for (int i = x; i < endX; ++i)
+      {
+        for (int k = z; k < endZ; ++k)
+          waterMerged[i * N + k] = true;
+      }
+
+      builder.quad(
+          POS_Y,
+          {vertex({x, z}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN),
+           vertex({endX, z}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN),
+           vertex({x, endZ}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN),
+           vertex({endX, endZ}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN)},
+          {glm::vec3(x, waterHeight, z), glm::vec3(endX, waterHeight, z), glm::vec3(x, waterHeight, endZ)},
+          {waterHeight, waterHeight, waterHeight, waterHeight},
+          true);
+    }
+  }
+
   const uint32_t stoneTexture = BLOCK_FACE_TEXTURES[BLOCK_STONE].side;
-  const uint32_t grassTexture = BLOCK_FACE_TEXTURES[BLOCK_GRASS].side;
   const uint32_t grassBand = BLOCK_FACE_TEXTURES[BLOCK_GRASS].sideBelow + 1u;
 
   PieceLines lines;
 
-  auto wallPieces = [&](int i, int high, int low, bool highRocky, uint32_t direction, glm::ivec2 front, glm::ivec2 along, bool open)
+  auto wallPieces = [&](int i, int high, int low, BlockType highBlock, uint32_t direction, glm::ivec2 front, glm::ivec2 along, bool open)
   {
     for (PieceLine &line : lines)
       line[i] = {};
@@ -364,7 +424,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       lines[layer][i] = {bottom, top, direction, texture, band, ao};
     };
 
-    piece(0, topBottom, high, highRocky ? stoneTexture : grassTexture, highRocky ? 0 : grassBand);
+    piece(0, topBottom, high, BLOCK_FACE_TEXTURES[highBlock].side, highBlock == BLOCK_GRASS ? grassBand : 0);
     piece(1, bottomTop, topBottom, stoneTexture, 0);
     piece(2, low, bottomTop, stoneTexture, 0);
   };
@@ -414,9 +474,9 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     const int secondTop = cell.top(second.x, second.y);
 
     if (firstTop > secondTop)
-      wallPieces(i, firstTop, secondTop, isRocky(first.x, first.y), towardSecond, second, along, false);
+      wallPieces(i, firstTop, secondTop, surfaceBlock(first.x, first.y), towardSecond, second, along, false);
     else
-      wallPieces(i, secondTop, firstTop, isRocky(second.x, second.y), towardFirst, first, along, false);
+      wallPieces(i, secondTop, firstTop, surfaceBlock(second.x, second.y), towardFirst, first, along, false);
   };
 
   for (int x = 1; x < N; ++x)
@@ -455,15 +515,15 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       const glm::ivec2 outside = inside + outsideOffset;
       const int high = cell.top(inside.x, inside.y);
       const int visibleBottom = std::clamp(cell.top(outside.x, outside.y), bottom, high);
-      const bool insideRocky = isRocky(inside.x, inside.y);
+      const BlockType insideBlock = surfaceBlock(inside.x, inside.y);
 
       if (visibleBottom >= high)
       {
-        wallPieces(i, high, bottom, insideRocky, direction, outside, along, true);
+        wallPieces(i, high, bottom, insideBlock, direction, outside, along, true);
         continue;
       }
 
-      wallPieces(i, high, visibleBottom, insideRocky, direction, outside, along, false);
+      wallPieces(i, high, visibleBottom, insideBlock, direction, outside, along, false);
 
       if (visibleBottom > bottom)
         lines[WALL_LAYERS - 1][i] = {bottom, visibleBottom, direction, stoneTexture, 0, OPEN_AO};

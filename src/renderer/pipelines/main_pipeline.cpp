@@ -61,6 +61,7 @@ MainPipeline::MainPipeline(GpuContext &context, GpuSwapchain &swapchain, GpuReso
   entityPipeline = createEntityPipeline();
   skyPipeline = createSkyPipeline();
   shadowPipeline = createShadowPipeline();
+  waterPipeline = createWaterPipeline();
 }
 
 vk::PipelineVertexInputStateCreateInfo MainPipeline::chunkVertexInput()
@@ -116,6 +117,17 @@ vk::raii::Pipeline MainPipeline::createShadowPipeline()
                                                .fragmentEntry = "shadowFragMain",
                                                .cullMode = vk::CullModeFlagBits::eNone,
                                                .shadow = true,
+                                           });
+}
+
+vk::raii::Pipeline MainPipeline::createWaterPipeline()
+{
+  return buildPipeline(chunkVertexInput(), {
+                                               .vertexEntry = "waterVertMain",
+                                               .fragmentEntry = "waterFragMain",
+                                               .depthWrite = false,
+                                               .cullMode = vk::CullModeFlagBits::eNone,
+                                               .blend = true,
                                            });
 }
 
@@ -215,7 +227,13 @@ vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStat
   };
 
   vk::PipelineColorBlendAttachmentState colorBlendAttachment{
-      .blendEnable = vk::False,
+      .blendEnable = variant.blend ? vk::True : vk::False,
+      .srcColorBlendFactor = vk::BlendFactor::eSrcAlpha,
+      .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+      .colorBlendOp = vk::BlendOp::eAdd,
+      .srcAlphaBlendFactor = vk::BlendFactor::eOne,
+      .dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+      .alphaBlendOp = vk::BlendOp::eAdd,
       .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
   };
 
