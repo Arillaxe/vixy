@@ -9,7 +9,7 @@
 #include <renderer/vertex.hpp>
 #include <renderer/gpu/gpu_resource.hpp>
 
-constexpr uint32_t VERTEX_BUFFER_SIZE = 128 * 1024 * 1024;
+constexpr uint32_t VERTEX_BUFFER_SIZE = 256 * 1024 * 1024;
 constexpr uint32_t INDEX_BUFFER_SIZE = 96 * 1024 * 1024;
 constexpr uint32_t STAGING_BUFFER_SIZE = 16 * 1024 * 1024;
 
