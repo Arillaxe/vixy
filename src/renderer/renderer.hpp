@@ -91,7 +91,9 @@ private:
   vk::raii::Sampler sampler;
   DayCycle dayCycle;
   bool shadowsEnabled = true;
+  bool underwater = false;
   std::chrono::steady_clock::time_point lastFrameTime = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
 
   void transitionImageLayout(
       vk::raii::CommandBuffer &commandBuffer,
@@ -132,6 +134,7 @@ public:
   void waitIdle();
   void drawGUI();
   void setMeshMemoryStats(const MeshMemoryStats &stats) { meshMemoryStats = stats; }
+  void setUnderwater(bool value) { underwater = value; }
 };
 
 #endif // RENDERER_HPP

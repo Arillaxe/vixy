@@ -279,17 +279,21 @@ TEST_CASE("render chunk range includes the tops of trees")
 {
   ChunkGenerator generator(11);
   Heightmap heightmap;
-  heightmap.heights.fill(CHUNK_SIZE - 2);
+  heightmap.heights.fill(4 * CHUNK_SIZE - 2);
 
   Tree tree = TEST_TREE;
-  tree.y = CHUNK_SIZE - 1;
+  tree.y = 4 * CHUNK_SIZE - 1;
 
   std::vector<int> chunkYs = generator.getRenderChunksYs(heightmap, {tree});
 
   REQUIRE_FALSE(chunkYs.empty());
   CHECK(chunkYs.back() == floorDiv(tree.top(), CHUNK_SIZE));
-  CHECK(generator.getRenderChunksYs(heightmap).back() == 0);
-  CHECK(generator.getRenderChunksYs(heightmap, {tree}, 2).back() == floorDiv(floorDiv(tree.top(), 2), CHUNK_SIZE));
+  CHECK(generator.getRenderChunksYs(heightmap).back() == 3);
+
+  Heightmap coarse;
+  coarse.heights.fill(2 * CHUNK_SIZE - 2);
+
+  CHECK(generator.getRenderChunksYs(coarse, {tree}, 2).back() == floorDiv(floorDiv(tree.top(), 2), CHUNK_SIZE));
 }
 
 TEST_CASE("tree placement is deterministic and stands on grass")

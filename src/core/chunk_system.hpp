@@ -7,6 +7,7 @@
 #include <core/block.hpp>
 #include <core/lod.hpp>
 #include <core/chunk_workers.hpp>
+#include <core/water_flow.hpp>
 #include <atomic>
 #include <exception>
 #include <condition_variable>
@@ -70,6 +71,9 @@ private:
   std::unordered_map<glm::ivec3, bool> deferredRemeshes;
   bool allocationFailed = false;
   LodQuadtree lodQuadtree;
+  WaterFlow waterFlow;
+  std::chrono::steady_clock::time_point nextFlowStep;
+  std::atomic<bool> viewerInWater = false;
   std::mutex statsMutex;
   MeshMemoryStats meshMemoryStats;
 
@@ -81,7 +85,11 @@ private:
   void processEdits();
   void processFrees();
   void applyEdit(const BlockEdit &edit);
-  void setVoxel(const glm::ivec3 &voxelPos, BlockType type);
+  void writeVoxel(const glm::ivec3 &voxelPos, BlockType type, std::unordered_set<glm::ivec3> &dirtyChunks);
+  void markVoxelDirty(const glm::ivec3 &voxelPos, std::unordered_set<glm::ivec3> &dirtyChunks);
+  void remeshDirty(const std::unordered_set<glm::ivec3> &dirtyChunks);
+  void stepWaterFlow();
+  void updateViewerInWater(const glm::vec3 &position);
   void remeshChunk(Chunk &chunk, bool fade);
   void deferRemesh(const glm::ivec3 &pos, bool fade);
   void retryDeferredRemeshes();
@@ -121,6 +129,7 @@ public:
   void rethrowIfFailed();
 
   MeshMemoryStats getMeshMemoryStats();
+  bool isViewerInWater() const { return viewerInWater.load(std::memory_order_relaxed); }
 };
 
 #endif // CHUNK_SYSTEM_HPP

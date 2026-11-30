@@ -88,3 +88,47 @@ TEST_CASE("transparent texels do not darken the colour of the next mip")
   REQUIRE(chain.size() == 2);
   CHECK(chain[1].pixels[1] == 200);
 }
+
+TEST_CASE("animation strips split into square frames with their own mip chains")
+{
+  constexpr int width = 16;
+  constexpr int frameCount = 4;
+  std::vector<uint8_t> strip(static_cast<size_t>(width) * width * frameCount * 4);
+
+  for (size_t texel = 0; texel < strip.size() / 4; ++texel)
+  {
+    const uint8_t frame = static_cast<uint8_t>(texel / (width * width));
+    const std::array<uint8_t, 4> value{static_cast<uint8_t>(frame * 60), 100, 200, 255};
+
+    for (int c = 0; c < 4; ++c)
+      strip[texel * 4 + c] = value[c];
+  }
+
+  CHECK(animationFrameCount(width, width * frameCount) == frameCount);
+  CHECK(animationFrameCount(width, width) == 1);
+  CHECK(animationFrameCount(width, width + 8) == 1);
+  CHECK(animationFrameCount(32, 16) == 1);
+
+  std::vector<std::vector<MipLevel>> frames = buildFrameMipChains(width, width * frameCount, strip.data());
+
+  REQUIRE(frames.size() == frameCount);
+
+  for (int frame = 0; frame < frameCount; ++frame)
+  {
+    CAPTURE(frame);
+
+    const std::vector<MipLevel> &chain = frames[static_cast<size_t>(frame)];
+
+    REQUIRE(chain.size() == 5);
+    CHECK(chain.front().width == width);
+    CHECK(chain.front().height == width);
+    CHECK(chain.back().width == 1);
+    CHECK(chain.back().height == 1);
+    CHECK(chain.back().pixels[0] == frame * 60);
+    CHECK(chain.back().pixels[3] == 255);
+  }
+
+  std::vector<uint8_t> single = makeImage(width, [](int, int) { return std::array<uint8_t, 4>{1, 2, 3, 255}; });
+
+  CHECK(buildFrameMipChains(width, width, single.data()).size() == 1);
+}

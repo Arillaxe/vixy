@@ -33,6 +33,16 @@ namespace
     return aoKeyCorner(key, false, false) == aoKeyCorner(key, true, false) && aoKeyCorner(key, false, true) == aoKeyCorner(key, true, true);
   }
 
+  void setBorderFace(std::array<BorderFace, CHUNK_FACE_COUNT> &faces, int dx, int dy, int dz, int x, int y, int z)
+  {
+    if (dx != 0)
+      faces[dx > 0 ? FACE_POS_X : FACE_NEG_X][y] |= static_cast<uint16_t>(1u << z);
+    else if (dy != 0)
+      faces[dy > 0 ? FACE_POS_Y : FACE_NEG_Y][x] |= static_cast<uint16_t>(1u << z);
+    else
+      faces[dz > 0 ? FACE_POS_Z : FACE_NEG_Z][x] |= static_cast<uint16_t>(1u << y);
+  }
+
   std::array<glm::ivec3, 4> quadCorners(Axis axis, bool positive, int slice, int row, int bit, int width, int height)
   {
     switch (axis)
@@ -103,6 +113,29 @@ BinaryGrids ChunkMeshGenerator::getBinaryGrids(Chunk &chunk, uint32_t material)
   return grids;
 }
 
+BinaryGrids ChunkMeshGenerator::getFilledGrids(Chunk &chunk)
+{
+  BinaryGrids grids{};
+
+  for (int x = 0; x < CHUNK_SIZE; x++)
+  {
+    for (int y = 0; y < CHUNK_SIZE; y++)
+    {
+      for (int z = 0; z < CHUNK_SIZE; z++)
+      {
+        if (chunk.getVoxel(x, y, z).type == BLOCK_AIR)
+          continue;
+
+        grids.xy[x + 1][y + 1] |= (1u << (z + 1));
+        grids.xz[x + 1][z + 1] |= (1u << (y + 1));
+        grids.yz[y + 1][z + 1] |= (1u << (x + 1));
+      }
+    }
+  }
+
+  return grids;
+}
+
 void ChunkMeshGenerator::buildOccluders(Chunk &chunk, const ChunkBorders &borders)
 {
   occluders = borders.occluders;
@@ -118,7 +151,7 @@ void ChunkMeshGenerator::buildOccluders(Chunk &chunk, const ChunkBorders &border
 
       for (int z = 0; z < CHUNK_SIZE; z++)
       {
-        if (chunk.getVoxel(x, y, z).type != BLOCK_AIR)
+        if (isSolidBlock(chunk.getVoxel(x, y, z).type))
           row |= 1u << (z + 1);
       }
     }
@@ -158,7 +191,12 @@ uint32_t ChunkMeshGenerator::aoKey(Axis axis, bool positive, int slice, int row,
   return key;
 }
 
-void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const ChunkBorders &borders)
+uint32_t ChunkMeshGenerator::quadAoKey(bool openAo, Axis axis, bool positive, int slice, int row, int bit) const
+{
+  return openAo ? OPEN_AO_KEY : aoKey(axis, positive, slice, row, bit);
+}
+
+void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const std::array<BorderFace, CHUNK_FACE_COUNT> &faces)
 {
   constexpr uint32_t high = 1u << (CHUNK_SIZE + 1);
 
@@ -168,17 +206,17 @@ void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const ChunkBorders &bo
     {
       const uint32_t bit = 1u << j;
 
-      if (borders.faces[FACE_POS_X][i] & bit)
+      if (faces[FACE_POS_X][i] & bit)
         grids.yz[i + 1][j + 1] |= high;
-      if (borders.faces[FACE_NEG_X][i] & bit)
+      if (faces[FACE_NEG_X][i] & bit)
         grids.yz[i + 1][j + 1] |= 1u;
-      if (borders.faces[FACE_POS_Y][i] & bit)
+      if (faces[FACE_POS_Y][i] & bit)
         grids.xz[i + 1][j + 1] |= high;
-      if (borders.faces[FACE_NEG_Y][i] & bit)
+      if (faces[FACE_NEG_Y][i] & bit)
         grids.xz[i + 1][j + 1] |= 1u;
-      if (borders.faces[FACE_POS_Z][i] & bit)
+      if (faces[FACE_POS_Z][i] & bit)
         grids.xy[i + 1][j + 1] |= high;
-      if (borders.faces[FACE_NEG_Z][i] & bit)
+      if (faces[FACE_NEG_Z][i] & bit)
         grids.xy[i + 1][j + 1] |= 1u;
     }
   }
@@ -193,6 +231,7 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
   {
     Chunk *chunk = nullptr;
     bool solid = false;
+    bool unloaded = false;
   };
 
   std::array<Neighbor, 27> neighbors{};
@@ -216,6 +255,7 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
 
         neighbor.chunk = world->getChunk(pos.x, pos.y, pos.z);
         neighbor.solid = !neighbor.chunk && world->isImplicitSolid(pos.x, pos.y, pos.z);
+        neighbor.unloaded = !world->hasColumn(pos.x, pos.z);
       }
     }
   }
@@ -250,20 +290,19 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
         else if (neighbor.solid)
           type = BLOCK_DIRT;
 
+        const bool faceNeighbor = std::abs(dx) + std::abs(dy) + std::abs(dz) == 1;
+
+        if (faceNeighbor && (type != BLOCK_AIR || neighbor.unloaded))
+          setBorderFace(borders.filled, dx, dy, dz, x, y, z);
+
         if (type == BLOCK_AIR)
           continue;
 
-        borders.setOccluder(x, y, z);
+        if (isSolidBlock(type))
+          borders.setOccluder(x, y, z);
 
-        if (std::abs(dx) + std::abs(dy) + std::abs(dz) != 1 || !isOpaqueBlock(type))
-          continue;
-
-        if (dx != 0)
-          borders.faces[dx > 0 ? FACE_POS_X : FACE_NEG_X][y] |= static_cast<uint16_t>(1u << z);
-        else if (dy != 0)
-          borders.faces[dy > 0 ? FACE_POS_Y : FACE_NEG_Y][x] |= static_cast<uint16_t>(1u << z);
-        else
-          borders.faces[dz > 0 ? FACE_POS_Z : FACE_NEG_Z][x] |= static_cast<uint16_t>(1u << y);
+        if (faceNeighbor && isOpaqueBlock(type))
+          setBorderFace(borders.faces, dx, dy, dz, x, y, z);
       }
     }
   }
@@ -449,7 +488,8 @@ void ChunkMeshGenerator::greedyMeshFaces(
     AxisDirection axisDirection,
     std::vector<ChunkVertex> &vertices,
     std::vector<uint32_t> &indices,
-    uint32_t material)
+    uint32_t material,
+    bool openAo)
 {
   const bool positive = axisDirection == AxisDirection::Positive;
 
@@ -462,12 +502,12 @@ void ChunkMeshGenerator::greedyMeshFaces(
       while (row > 0)
       {
         const int offset = std::countr_zero(row);
-        const uint32_t key = aoKey(axis, positive, j, i, offset);
+        const uint32_t key = quadAoKey(openAo, axis, positive, j, i, offset);
         int height = 1;
 
         if (uniformAlongBit(key))
         {
-          while (offset + height < CHUNK_SIZE && ((row >> (offset + height)) & 1u) && aoKey(axis, positive, j, i, offset + height) == key)
+          while (offset + height < CHUNK_SIZE && ((row >> (offset + height)) & 1u) && quadAoKey(openAo, axis, positive, j, i, offset + height) == key)
             height++;
         }
 
@@ -484,7 +524,7 @@ void ChunkMeshGenerator::greedyMeshFaces(
             bool sameAo = true;
 
             for (int b = offset; b < offset + height && sameAo; b++)
-              sameAo = aoKey(axis, positive, j, k, b) == key;
+              sameAo = quadAoKey(openAo, axis, positive, j, k, b) == key;
 
             if (!sameAo)
               break;
@@ -512,7 +552,7 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
   ChunkMesh mesh{};
 
   BinaryGrids solid = getBinaryGrids(chunk, BLOCK_AIR);
-  applyBorders(solid, borders);
+  applyBorders(solid, borders.faces);
   buildOccluders(chunk, borders);
 
   std::array<BinaryGrids, BLOCK_TYPE_COUNT> occupancy{};
@@ -540,6 +580,9 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
 
     for (uint32_t material = BLOCK_AIR + 1; material < BLOCK_TYPE_COUNT; material++)
     {
+      if (material == BLOCK_WATER)
+        continue;
+
       BinaryGrid axisFaces = getAxisFaces(occupancy[material].*plane, solid.*plane, axisDirection == AxisDirection::Positive);
       BinaryGrid axisFacesSwizzled = swizzleFaces(axisFaces);
 
@@ -551,6 +594,26 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
 
     mesh.faceIndexCounts[face] = static_cast<uint32_t>(mesh.indices.size() - firstIndex);
   }
+
+  const size_t firstWaterIndex = mesh.indices.size();
+  BinaryGrids filled = getFilledGrids(chunk);
+  applyBorders(filled, borders.filled);
+
+  for (uint32_t face = 0; face < CHUNK_FACE_COUNT; face++)
+  {
+    const auto [axis, axisDirection] = faceOrder[face];
+
+    BinaryGrid BinaryGrids::*plane = (axis == Axis::X)   ? &BinaryGrids::yz
+                                     : (axis == Axis::Y) ? &BinaryGrids::xz
+                                                         : &BinaryGrids::xy;
+
+    BinaryGrid axisFaces = getAxisFaces(occupancy[BLOCK_WATER].*plane, filled.*plane, axisDirection == AxisDirection::Positive);
+    BinaryGrid axisFacesSwizzled = swizzleFaces(axisFaces);
+
+    greedyMeshFaces(axisFacesSwizzled, axis, axisDirection, mesh.vertices, mesh.indices, BLOCK_WATER, true);
+  }
+
+  mesh.waterIndexCount = static_cast<uint32_t>(mesh.indices.size() - firstWaterIndex);
 
   return mesh;
 }

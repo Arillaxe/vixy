@@ -17,23 +17,30 @@ struct ChunkCullData
   float minY;
   float maxY;
   float dither;
-  float padding;
+  uint32_t waterIndexCount;
 };
 
-static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, minY) == 48);
+static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, minY) == 48 && offsetof(ChunkCullData, waterIndexCount) == 60);
+
+enum CullMode : uint32_t
+{
+  CULL_MODE_CAMERA = 0,
+  CULL_MODE_DIRECTIONAL = 1,
+  CULL_MODE_WATER = 2,
+};
 
 struct CullPushConstants
 {
   glm::vec4 planes[6];
   glm::vec3 viewPoint;
-  uint32_t directional;
+  uint32_t mode;
   uint32_t slotCount;
   uint32_t outputBase;
   uint32_t countIndex;
   uint32_t maxDraws;
 };
 
-static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, viewPoint) == 96 && offsetof(CullPushConstants, directional) == 108 && offsetof(CullPushConstants, slotCount) == 112);
+static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, viewPoint) == 96 && offsetof(CullPushConstants, mode) == 108 && offsetof(CullPushConstants, slotCount) == 112);
 static_assert(CHUNK_SIZE == 16, "cull.slang hardcodes CHUNK_SIZE");
 
 constexpr uint32_t MAX_DRAWS_PER_CHUNK = CHUNK_FACE_COUNT / 2;

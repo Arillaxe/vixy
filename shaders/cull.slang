@@ -1,6 +1,9 @@
 static const uint FACE_COUNT = 6;
 static const uint MAX_DRAWS_PER_CHUNK = FACE_COUNT / 2;
 static const float CHUNK_SIZE = 16.0;
+static const uint MODE_CAMERA = 0;
+static const uint MODE_DIRECTIONAL = 1;
+static const uint MODE_WATER = 2;
 
 struct ChunkCullData {
     float4 originScale;
@@ -10,7 +13,7 @@ struct ChunkCullData {
     float minY;
     float maxY;
     float dither;
-    float padding;
+    uint waterIndexCount;
 };
 
 struct ChunkInstance {
@@ -29,7 +32,7 @@ struct DrawCommand {
 struct CullPushConstants {
     float4 planes[6];
     float3 viewPoint;
-    uint directional;
+    uint mode;
     uint slotCount;
     uint outputBase;
     uint countIndex;
@@ -61,7 +64,7 @@ bool isVisible(float3 aabbMin, float3 aabbMax) {
 bool isFaceGroupVisible(uint face, float3 aabbMin, float3 aabbMax) {
     uint axis = face / 2;
 
-    if (push.directional != 0)
+    if (push.mode == MODE_DIRECTIONAL)
         return face % 2 == 0 ? push.viewPoint[axis] > 0.0 : push.viewPoint[axis] < 0.0;
 
     if (face % 2 == 0)
@@ -87,6 +90,38 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
     if (!isVisible(boundsMin, boundsMax))
         return;
+
+    if (push.mode == MODE_WATER) {
+        if (chunk.waterIndexCount == 0)
+            return;
+
+        uint waterFirst = chunk.firstIndex;
+
+        for (uint face = 0; face < FACE_COUNT; face++)
+            waterFirst += chunk.faceIndexCounts[face];
+
+        uint waterDraw;
+        InterlockedAdd(counts[push.countIndex], 1, waterDraw);
+
+        if (waterDraw >= push.maxDraws)
+            return;
+
+        uint waterOutput = push.outputBase + waterDraw;
+
+        ChunkInstance waterInstance;
+        waterInstance.originScale = chunk.originScale;
+        waterInstance.extra = float4(chunk.dither, 0.0, 0.0, 0.0);
+        instances[waterOutput] = waterInstance;
+
+        DrawCommand waterCommand;
+        waterCommand.indexCount = chunk.waterIndexCount;
+        waterCommand.instanceCount = 1;
+        waterCommand.firstIndex = waterFirst;
+        waterCommand.vertexOffset = chunk.vertexOffset;
+        waterCommand.firstInstance = waterOutput;
+        commands[waterOutput] = waterCommand;
+        return;
+    }
 
     uint runFirst[MAX_DRAWS_PER_CHUNK];
     uint runCount[MAX_DRAWS_PER_CHUNK];

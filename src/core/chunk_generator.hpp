@@ -23,6 +23,8 @@ struct Heightmap
   }
 };
 
+constexpr int WATER_LEVEL = 32;
+constexpr int BEACH_HEIGHT = 2;
 constexpr int ROCK_LINE = 130;
 constexpr int STEEP_DROP = 2;
 constexpr int HEIGHTFIELD_COLUMNS = 32;
@@ -30,7 +32,23 @@ constexpr int HEIGHTFIELD_SAMPLE_OFFSET = 2;
 constexpr int HEIGHTFIELD_GRID_SIZE = HEIGHTFIELD_COLUMNS + 2;
 
 int quantizeColumnTop(int height, int quantum);
+int quantizeSurfaceTop(int height, int quantum);
 bool isRockyColumn(int coarseHeight, int drop, int step);
+
+constexpr bool isSandColumnTop(int top)
+{
+  return top <= WATER_LEVEL + BEACH_HEIGHT;
+}
+
+constexpr bool isWaterCell(int y, int step)
+{
+  return (y + 1) * step <= WATER_LEVEL;
+}
+
+constexpr int waterTopCell(int step)
+{
+  return WATER_LEVEL / step - 1;
+}
 
 constexpr int heightfieldColumnWidth(int step)
 {
@@ -101,6 +119,7 @@ private:
       int offsetX,
       int offsetZ);
   double surfaceHeight(int x, int z, double base, const Gradient &gradient) const;
+  double riverValley(int x, int z, double base, double height) const;
   int finishHeight(int x, int z, double base, const Gradient &gradient) const;
   double forestCover(int x, int z) const;
   std::optional<Tree> getTreeInCell(int cellX, int cellZ, HeightSampler &sampler) const;
@@ -111,6 +130,7 @@ public:
   ChunkGenerator(uint32_t seed);
 
   int getWorldHeight(int x, int z) const;
+  double getRiverDistance(int x, int z) const;
   Heightmap getHeightmap(int x, int z) const;
   Heightmap getCoarseHeightmap(int cellX, int cellZ, int step) const;
   HeightfieldCell getHeightfieldCell(int cellX, int cellZ, int step) const;

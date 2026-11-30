@@ -104,6 +104,7 @@ public:
       chunkSystem.rethrowIfFailed();
       chunkSystem.setViewerPosition(camera.position);
       renderer.setMeshMemoryStats(chunkSystem.getMeshMemoryStats());
+      renderer.setUnderwater(chunkSystem.isViewerInWater());
       gameplay();
       renderer.render();
     }

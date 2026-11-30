@@ -21,6 +21,7 @@ struct MeshAllocation
   uint32_t indexOffset;
   uint32_t indexCount;
   std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts;
+  uint32_t waterIndexCount;
   float minY;
   float maxY;
 };

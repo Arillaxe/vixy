@@ -173,6 +173,7 @@ std::optional<MeshAllocation> MeshAllocator::allocate(const ChunkMesh &mesh)
       indicesOffset,
       static_cast<uint32_t>(indices.size()),
       mesh.faceIndexCounts,
+      mesh.waterIndexCount,
       mesh.minY,
       mesh.maxY,
   };

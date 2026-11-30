@@ -389,7 +389,7 @@ TEST_CASE("coarse voxel heightmaps use the full-resolution height at each coarse
       const int x = 3 * CHUNK_SIZE * step + step / 2 + i * step;
       const int z = -4 * CHUNK_SIZE * step + step / 2 + (CHUNK_SIZE - 1 - i) * step;
       CAPTURE(i);
-      CHECK((heightmap.at(i, CHUNK_SIZE - 1 - i) + 1) * step == quantizeColumnTop(generator.getWorldHeight(x, z), step));
+      CHECK((heightmap.at(i, CHUNK_SIZE - 1 - i) + 1) * step == quantizeSurfaceTop(generator.getWorldHeight(x, z), step));
     }
   }
 }
@@ -670,7 +670,7 @@ TEST_CASE("generated heightfield cells carry no impostors and no forest lift")
 
   for (const Quad &quad : quads(mesh, ChunkVertex::HEIGHTFIELD_FACE))
   {
-    if (quad.first().direction != 2)
+    if (quad.first().direction != 2 || quad.first().texture == BLOCK_TEXTURE_WATER_STILL)
       continue;
 
     const glm::ivec2 low = quad.minCorner();
