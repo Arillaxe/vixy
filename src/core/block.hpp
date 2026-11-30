@@ -13,7 +13,6 @@ enum BlockTexture : uint32_t
   BLOCK_TEXTURE_OAK_LOG = 4,
   BLOCK_TEXTURE_OAK_LOG_TOP = 5,
   BLOCK_TEXTURE_OAK_LEAVES = 6,
-  BLOCK_TEXTURE_OAK_IMPOSTOR = 7,
   BLOCK_TEXTURE_COUNT
 };
 
@@ -25,7 +24,6 @@ constexpr std::array<const char *, BLOCK_TEXTURE_COUNT> BLOCK_TEXTURE_PATHS = {
     "textures/oak_log.png",
     "textures/oak_log_top.png",
     "textures/oak_leaves.png",
-    "textures/oak_impostor.png",
 };
 
 enum BlockType : uint32_t

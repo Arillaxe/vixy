@@ -34,7 +34,7 @@ namespace
     if (cell.level >= LOD_HEIGHTFIELD_MIN_LEVEL)
     {
       std::vector<CoarseChunkMesh> meshes;
-      meshes.push_back({0, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step, glm::ivec2(cell.x, cell.z) * (CHUNK_SIZE * step))});
+      meshes.push_back({0, generateHeightfieldMesh(generator.getHeightfieldCell(cell.x, cell.z, step), step, glm::ivec2(cell.x, cell.z) * (CHUNK_SIZE * step))});
       return meshes;
     }
 

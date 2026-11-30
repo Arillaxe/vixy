@@ -2,7 +2,6 @@
 
 #include <renderer/ubo.hpp>
 #include <core/lod.hpp>
-#include <core/block.hpp>
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -48,7 +47,6 @@ void GpuUbo::updateUniformBuffer(Camera &camera, uint32_t frameIndex)
   ubo.fogEnd = FOG_END;
   ubo.detailFadeStart = DETAIL_FADE_START;
   ubo.detailFadeEnd = DETAIL_FADE_END;
-  ubo.forestTextureId = BLOCK_TEXTURE_OAK_LEAVES;
 
   memcpy(static_cast<char *>(uniformBufferMapped) + frameStride * frameIndex, &ubo, sizeof(ubo));
 }

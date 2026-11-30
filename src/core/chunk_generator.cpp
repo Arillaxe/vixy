@@ -48,7 +48,6 @@ namespace
   constexpr double DETAIL_OFFSET = 11000.47;
 
   constexpr int DIRT_DEPTH = 3;
-  constexpr int STEEP_DROP = 2;
 
   constexpr int TREE_CELL_MARGIN = 1;
   constexpr int TREE_JITTER = TREE_CELL_SIZE - 2 * TREE_CELL_MARGIN;
@@ -197,6 +196,107 @@ namespace
     return points.back().y;
   }
 }
+
+int quantizeColumnTop(int height, int quantum)
+{
+  return quantum * floorDiv(height + 1 + quantum / 2, quantum);
+}
+
+bool isRockyColumn(int coarseHeight, int drop, int step)
+{
+  return drop >= STEEP_DROP || coarseHeight * step >= ROCK_LINE;
+}
+
+class HeightSampler
+{
+private:
+  const ChunkGenerator &generator;
+  int firstLatticeX;
+  int firstLatticeZ;
+  int sizeX;
+  int sizeZ;
+  std::vector<double> bases;
+  std::vector<uint8_t> hasBase;
+  std::vector<ChunkGenerator::Gradient> gradients;
+  std::vector<uint8_t> hasGradient;
+
+  bool contains(int latticeX, int latticeZ) const
+  {
+    return latticeX >= firstLatticeX && latticeX < firstLatticeX + sizeX && latticeZ >= firstLatticeZ && latticeZ < firstLatticeZ + sizeZ;
+  }
+
+  size_t index(int latticeX, int latticeZ) const
+  {
+    return static_cast<size_t>(latticeX - firstLatticeX) * sizeZ + static_cast<size_t>(latticeZ - firstLatticeZ);
+  }
+
+  double base(int latticeX, int latticeZ)
+  {
+    if (!contains(latticeX, latticeZ))
+      return generator.baseHeight(latticeX * GRADIENT_SPACING, latticeZ * GRADIENT_SPACING);
+
+    const size_t i = index(latticeX, latticeZ);
+
+    if (!hasBase[i])
+    {
+      bases[i] = generator.baseHeight(latticeX * GRADIENT_SPACING, latticeZ * GRADIENT_SPACING);
+      hasBase[i] = 1;
+    }
+
+    return bases[i];
+  }
+
+  ChunkGenerator::Gradient gradient(int latticeX, int latticeZ)
+  {
+    if (!contains(latticeX, latticeZ))
+      return generator.latticeGradient(latticeX, latticeZ);
+
+    const size_t i = index(latticeX, latticeZ);
+
+    if (!hasGradient[i])
+    {
+      gradients[i] = {
+          centralDifference(base(latticeX - 1, latticeZ), base(latticeX + 1, latticeZ)),
+          centralDifference(base(latticeX, latticeZ - 1), base(latticeX, latticeZ + 1)),
+      };
+      hasGradient[i] = 1;
+    }
+
+    return gradients[i];
+  }
+
+public:
+  HeightSampler(const ChunkGenerator &g, int minX, int minZ, int maxX, int maxZ)
+      : generator(g),
+        firstLatticeX(floorDiv(minX, GRADIENT_SPACING) - 1),
+        firstLatticeZ(floorDiv(minZ, GRADIENT_SPACING) - 1),
+        sizeX(floorDiv(maxX, GRADIENT_SPACING) + 3 - firstLatticeX),
+        sizeZ(floorDiv(maxZ, GRADIENT_SPACING) + 3 - firstLatticeZ)
+  {
+    const size_t count = static_cast<size_t>(sizeX) * sizeZ;
+
+    bases.resize(count);
+    hasBase.assign(count, 0);
+    gradients.resize(count);
+    hasGradient.assign(count, 0);
+  }
+
+  int height(int x, int z)
+  {
+    const int latticeX = floorDiv(x, GRADIENT_SPACING);
+    const int latticeZ = floorDiv(z, GRADIENT_SPACING);
+
+    const ChunkGenerator::Gradient interpolated = ChunkGenerator::interpolateGradient(
+        gradient(latticeX, latticeZ),
+        gradient(latticeX + 1, latticeZ),
+        gradient(latticeX, latticeZ + 1),
+        gradient(latticeX + 1, latticeZ + 1),
+        floorMod(x, GRADIENT_SPACING),
+        floorMod(z, GRADIENT_SPACING));
+
+    return generator.finishHeight(x, z, generator.baseHeight(x, z), interpolated);
+  }
+};
 
 BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
 {
@@ -591,123 +691,57 @@ Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step) con
 {
   assert(step >= 2);
 
-  constexpr int BASE_SIZE = HEIGHTMAP_SIZE + 2;
+  const int originX = cellX * CHUNK_SIZE * step + step / 2;
+  const int originZ = cellZ * CHUNK_SIZE * step + step / 2;
 
-  int originX = cellX * CHUNK_SIZE * step + step / 2;
-  int originZ = cellZ * CHUNK_SIZE * step + step / 2;
-
-  std::array<double, BASE_SIZE * BASE_SIZE> baseGrid;
-
-  auto baseAt = [&baseGrid](int localX, int localZ) -> double &
-  {
-    return baseGrid[(localX + 2) * BASE_SIZE + (localZ + 2)];
-  };
-
-  for (int localX = -2; localX <= CHUNK_SIZE + 1; ++localX)
-  {
-    for (int localZ = -2; localZ <= CHUNK_SIZE + 1; ++localZ)
-      baseAt(localX, localZ) = baseHeight(originX + localX * step, originZ + localZ * step);
-  }
-
+  HeightSampler sampler(*this, originX - step, originZ - step, originX + CHUNK_SIZE * step, originZ + CHUNK_SIZE * step);
   Heightmap heightmap;
 
   for (int localX = -1; localX <= CHUNK_SIZE; ++localX)
   {
     for (int localZ = -1; localZ <= CHUNK_SIZE; ++localZ)
     {
-      Gradient gradient{
-          (baseAt(localX + 1, localZ) - baseAt(localX - 1, localZ)) / (2.0 * step),
-          (baseAt(localX, localZ + 1) - baseAt(localX, localZ - 1)) / (2.0 * step),
-      };
+      const int height = sampler.height(originX + localX * step, originZ + localZ * step);
 
-      int height = finishHeight(originX + localX * step, originZ + localZ * step, baseAt(localX, localZ), gradient);
-
-      heightmap.at(localX, localZ) = floorDiv(height + 1 + step / 2, step) - 1;
+      heightmap.at(localX, localZ) = quantizeColumnTop(height, step) / step - 1;
     }
   }
 
   return heightmap;
 }
 
-CoarseSurface ChunkGenerator::getCoarseSurface(int cellX, int cellZ, int step) const
+HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int step) const
 {
-  assert(step >= 2);
+  const int width = heightfieldColumnWidth(step);
 
-  constexpr int BASE_MARGIN = SURFACE_MARGIN + 1;
-  constexpr int BASE_SIZE = SURFACE_SIZE + 2;
+  assert(width > HEIGHTFIELD_SAMPLE_OFFSET);
 
-  const int originX = cellX * CHUNK_SIZE * step;
-  const int originZ = cellZ * CHUNK_SIZE * step;
+  const int size = CHUNK_SIZE * step;
+  const int originX = cellX * size;
+  const int originZ = cellZ * size;
 
-  std::array<double, BASE_SIZE * BASE_SIZE> baseGrid;
+  HeightSampler sampler(*this, originX - width, originZ - width, originX + size + width, originZ + size + width);
+  HeightfieldCell cell;
 
-  auto baseAt = [&baseGrid](int cornerX, int cornerZ) -> double &
+  cell.columnWidth = width;
+  cell.tops.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
+
+  for (int columnX = -1; columnX <= HEIGHTFIELD_COLUMNS; ++columnX)
   {
-    return baseGrid[(cornerX + BASE_MARGIN) * BASE_SIZE + (cornerZ + BASE_MARGIN)];
-  };
-
-  for (int cornerX = -BASE_MARGIN; cornerX <= CHUNK_SIZE + BASE_MARGIN; ++cornerX)
-  {
-    for (int cornerZ = -BASE_MARGIN; cornerZ <= CHUNK_SIZE + BASE_MARGIN; ++cornerZ)
-      baseAt(cornerX, cornerZ) = baseHeight(originX + cornerX * step, originZ + cornerZ * step);
-  }
-
-  CoarseSurface surface;
-
-  for (int cornerX = -SURFACE_MARGIN; cornerX <= CHUNK_SIZE + SURFACE_MARGIN; ++cornerX)
-  {
-    for (int cornerZ = -SURFACE_MARGIN; cornerZ <= CHUNK_SIZE + SURFACE_MARGIN; ++cornerZ)
+    for (int columnZ = -1; columnZ <= HEIGHTFIELD_COLUMNS; ++columnZ)
     {
-      const int x = originX + cornerX * step;
-      const int z = originZ + cornerZ * step;
-      Gradient gradient{
-          (baseAt(cornerX + 1, cornerZ) - baseAt(cornerX - 1, cornerZ)) / (2.0 * step),
-          (baseAt(cornerX, cornerZ + 1) - baseAt(cornerX, cornerZ - 1)) / (2.0 * step),
-      };
+      const int height = sampler.height(originX + columnX * width + HEIGHTFIELD_SAMPLE_OFFSET, originZ + columnZ * width + HEIGHTFIELD_SAMPLE_OFFSET);
 
-      const double height = surfaceHeight(x, z, baseAt(cornerX, cornerZ), gradient);
-
-      surface.height(cornerX, cornerZ) = static_cast<float>(std::clamp(height, 1.0, MAX_WORLD_HEIGHT - 2.0));
-      surface.forestCover(cornerX, cornerZ) = static_cast<float>(forestCover(x, z));
+      cell.tops[HeightfieldCell::index(columnX, columnZ)] = quantizeColumnTop(height, width);
     }
   }
 
-  return surface;
+  cell.trees = collectTrees(originX, originZ, size, 0, sampler);
+
+  return cell;
 }
 
-std::array<int, 5> ChunkGenerator::getSiteHeights(int x, int z) const
-{
-  const int firstLatticeX = floorDiv(x - 1, GRADIENT_SPACING);
-  const int firstLatticeZ = floorDiv(z - 1, GRADIENT_SPACING);
-
-  std::array<std::array<Gradient, 3>, 3> gradients;
-
-  for (int i = 0; i < 3; ++i)
-  {
-    for (int j = 0; j < 3; ++j)
-      gradients[i][j] = latticeGradient(firstLatticeX + i, firstLatticeZ + j);
-  }
-
-  auto height = [&](int px, int pz)
-  {
-    const int i = floorDiv(px, GRADIENT_SPACING) - firstLatticeX;
-    const int j = floorDiv(pz, GRADIENT_SPACING) - firstLatticeZ;
-
-    Gradient gradient = interpolateGradient(
-        gradients[i][j],
-        gradients[i + 1][j],
-        gradients[i][j + 1],
-        gradients[i + 1][j + 1],
-        floorMod(px, GRADIENT_SPACING),
-        floorMod(pz, GRADIENT_SPACING));
-
-    return finishHeight(px, pz, baseHeight(px, pz), gradient);
-  };
-
-  return {height(x, z), height(x - 1, z), height(x + 1, z), height(x, z - 1), height(x, z + 1)};
-}
-
-std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ) const
+std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSampler &sampler) const
 {
   const uint32_t placement = hashCell(cellX, cellZ, treeSeed);
   const uint32_t shape = hashCell(cellX, cellZ, treeSeed + 1);
@@ -720,7 +754,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ) const
   if ((placement & 0xffffu) / 65536.0 >= density)
     return std::nullopt;
 
-  const std::array<int, 5> heights = getSiteHeights(x, z);
+  const std::array<int, 5> heights = {sampler.height(x, z), sampler.height(x - 1, z), sampler.height(x + 1, z), sampler.height(x, z - 1), sampler.height(x, z + 1)};
   const int height = heights[0];
   const int drop = std::max({height - heights[1], height - heights[2], height - heights[3], height - heights[4]});
 
@@ -737,12 +771,19 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ) const
   };
 }
 
-std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size) const
+std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size, int margin) const
 {
-  const int lowX = minX - TREE_CANOPY_RADIUS;
-  const int lowZ = minZ - TREE_CANOPY_RADIUS;
-  const int highX = minX + size - 1 + TREE_CANOPY_RADIUS;
-  const int highZ = minZ + size - 1 + TREE_CANOPY_RADIUS;
+  HeightSampler sampler(*this, minX - margin - 1, minZ - margin - 1, minX + size + margin, minZ + size + margin);
+
+  return collectTrees(minX, minZ, size, margin, sampler);
+}
+
+std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size, int margin, HeightSampler &sampler) const
+{
+  const int lowX = minX - margin;
+  const int lowZ = minZ - margin;
+  const int highX = minX + size - 1 + margin;
+  const int highZ = minZ + size - 1 + margin;
 
   std::vector<Tree> trees;
 
@@ -757,7 +798,7 @@ std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size) con
           jitterMinZ + TREE_JITTER - 1 < lowZ || jitterMinZ > highZ)
         continue;
 
-      std::optional<Tree> tree = getTreeInCell(cellX, cellZ);
+      std::optional<Tree> tree = getTreeInCell(cellX, cellZ, sampler);
 
       if (tree && tree->x >= lowX && tree->x <= highX && tree->z >= lowZ && tree->z <= highZ)
         trees.push_back(*tree);
@@ -769,7 +810,7 @@ std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size) con
 
 std::vector<Tree> ChunkGenerator::getTrees(int chunkX, int chunkZ) const
 {
-  return collectTrees(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, CHUNK_SIZE);
+  return collectTrees(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, CHUNK_SIZE, TREE_CANOPY_RADIUS);
 }
 
 std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step) const
@@ -779,7 +820,7 @@ std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step)
 
   const int size = CHUNK_SIZE * step;
 
-  return collectTrees(cellX * size, cellZ * size, size);
+  return collectTrees(cellX * size, cellZ * size, size, TREE_CANOPY_RADIUS);
 }
 
 std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees, int step) const
@@ -839,7 +880,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
           worldHeight - heightmap.at(localX, localZ + 1),
       });
 
-      bool rocky = drop >= STEEP_DROP || worldHeight * step >= ROCK_LINE;
+      bool rocky = isRockyColumn(worldHeight, drop, step);
 
       for (int localY = 0; localY < CHUNK_SIZE; ++localY)
       {
