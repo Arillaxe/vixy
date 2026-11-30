@@ -52,6 +52,7 @@ constexpr int LOD_HEIGHTFIELD_MIN_LEVEL = 3;
 static_assert(lodSplitDistance(1) == LOD0_RADIUS);
 
 float lodCellDistance(const LodCell &cell, const glm::vec2 &viewer);
+bool lodCellLoadsBefore(const LodCell &a, const LodCell &b, const glm::vec2 &viewer);
 bool lodCellsOverlap(const LodCell &a, const LodCell &b);
 LodCell lodRootCell(const LodCell &cell);
 

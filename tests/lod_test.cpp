@@ -127,3 +127,20 @@ TEST_CASE("cells overlap only inside the same root cell")
   CHECK_FALSE(lodCellsOverlap(LodCell{-8, 16, 2}, column));
   CHECK(lodRootCell(root) == root);
 }
+
+TEST_CASE("cells load nearest first with finer levels breaking ties")
+{
+  const glm::vec2 viewer{0.5f, 0.5f};
+  const LodCell nearColumn{1, 0, 0};
+  const LodCell farColumn{5, 0, 0};
+  const LodCell nearCoarse{1, 0, 2};
+  const LodCell coveringCoarse{0, 0, 1};
+  const LodCell coveringColumn{0, 0, 0};
+
+  CHECK(lodCellLoadsBefore(nearColumn, farColumn, viewer));
+  CHECK_FALSE(lodCellLoadsBefore(farColumn, nearColumn, viewer));
+  CHECK(lodCellLoadsBefore(nearCoarse, farColumn, viewer));
+  CHECK(lodCellLoadsBefore(coveringColumn, coveringCoarse, viewer));
+  CHECK_FALSE(lodCellLoadsBefore(coveringCoarse, coveringColumn, viewer));
+  CHECK_FALSE(lodCellLoadsBefore(nearColumn, nearColumn, viewer));
+}

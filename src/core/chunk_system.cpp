@@ -12,7 +12,6 @@ namespace
 {
   constexpr auto UPLOAD_FLUSH_INTERVAL = std::chrono::milliseconds(16);
   constexpr auto UPDATE_BUDGET = std::chrono::milliseconds(25);
-  constexpr double COLUMN_BUDGET_MILLIS = 15.0;
   constexpr double COLUMN_COST_SMOOTHING = 0.2;
   constexpr size_t JOBS_PER_WORKER = 48;
   constexpr float CHUNK_WORLD_SIZE = CHUNK_SIZE * VOXEL_SIZE;
@@ -287,9 +286,8 @@ void ChunkSystem::update()
   }
 
   unloadStaleCells(desiredCells);
+  submitMeshRequests(viewer);
   requestMissingCells(desiredCells, viewer);
-  workers.submitMeshes(std::move(meshRequests));
-  meshRequests.clear();
   flushUploads();
 
   std::lock_guard lock(statsMutex);
@@ -299,15 +297,13 @@ void ChunkSystem::update()
 std::vector<glm::ivec2> ChunkSystem::integrateResults(const std::unordered_set<LodCell> &desiredCells, const glm::vec2 &viewer, std::chrono::steady_clock::time_point deadline)
 {
   std::stable_sort(readyResults.begin(), readyResults.end(), [&viewer](const ChunkJobResult &a, const ChunkJobResult &b)
-                   {
-                     if ((a.cell.level == 0) != (b.cell.level == 0))
-                       return a.cell.level == 0;
-                     return lodCellDistance(a.cell, viewer) < lodCellDistance(b.cell, viewer); });
+                   { return lodCellLoadsBefore(a.cell, b.cell, viewer); });
 
-  const size_t maxColumns = static_cast<size_t>(std::max(1.0, COLUMN_BUDGET_MILLIS / std::max(columnMeshMillis, 0.01)));
+  const auto columnCost = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double, std::milli>(columnMeshMillis));
   std::vector<glm::ivec2> newColumns;
   std::vector<ChunkJobResult> kept;
   bool uploadFailed = false;
+  bool progressed = false;
 
   for (auto &result : readyResults)
   {
@@ -320,8 +316,9 @@ std::vector<glm::ivec2> ChunkSystem::integrateResults(const std::unordered_set<L
     }
 
     const bool isColumn = cell.level == 0;
-    const bool deferred = isColumn ? newColumns.size() >= maxColumns
-                                   : uploadFailed || allocationFailed || std::chrono::steady_clock::now() >= deadline;
+    const auto pendingColumnCost = columnCost * static_cast<long long>(newColumns.size() + (isColumn ? 1 : 0));
+    const bool overBudget = progressed && std::chrono::steady_clock::now() + pendingColumnCost >= deadline;
+    const bool deferred = overBudget || (!isColumn && (uploadFailed || allocationFailed));
 
     if (deferred)
     {
@@ -329,6 +326,7 @@ std::vector<glm::ivec2> ChunkSystem::integrateResults(const std::unordered_set<L
       continue;
     }
 
+    progressed = true;
     processEdits();
 
     if (isColumn)
@@ -447,65 +445,32 @@ void ChunkSystem::requestMissingCells(const std::unordered_set<LodCell> &desired
   if (columnBusy >= capacity)
     return;
 
-  std::unordered_map<LodCell, std::vector<LodCell>> staleByRoot;
-
-  for (const auto &cell : loadedCells)
-  {
-    if (!desiredCells.contains(cell))
-      staleByRoot[lodRootCell(cell)].push_back(cell);
-  }
-
-  auto replacesStale = [&staleByRoot](const LodCell &cell)
-  {
-    auto it = staleByRoot.find(lodRootCell(cell));
-
-    return it != staleByRoot.end() &&
-           std::any_of(it->second.begin(), it->second.end(), [&cell](const LodCell &other)
-                       { return lodCellsOverlap(cell, other); });
-  };
-
-  struct MissingCell
-  {
-    int priority;
-    float distance;
-    LodCell cell;
-  };
-
-  std::vector<MissingCell> missing;
+  std::vector<LodCell> missing;
 
   for (const auto &cell : desiredCells)
   {
-    if (isCellPresent(cell) || inFlightCells.contains(cell))
-      continue;
-
-    const int priority = cell.level == 0 ? 0 : replacesStale(cell) ? 1 : 2;
-    missing.push_back({priority, lodCellDistance(cell, viewer), cell});
+    if (!isCellPresent(cell) && !inFlightCells.contains(cell))
+      missing.push_back(cell);
   }
 
   const size_t columnSlots = capacity - columnBusy;
   size_t coarseSlots = capacity - std::min(capacity, inFlightCells.size());
-  auto byPriority = [](const MissingCell &a, const MissingCell &b)
-  {
-    if (a.priority != b.priority)
-      return a.priority < b.priority;
-    return a.distance < b.distance;
-  };
 
-  const size_t count = std::min(missing.size(), columnSlots);
-
-  std::partial_sort(missing.begin(), missing.begin() + static_cast<std::ptrdiff_t>(count), missing.end(), byPriority);
+  std::sort(missing.begin(), missing.end(), [&viewer](const LodCell &a, const LodCell &b)
+            { return lodCellLoadsBefore(a, b, viewer); });
 
   std::vector<LodCell> requests;
-  requests.reserve(count);
+  requests.reserve(std::min(missing.size(), columnSlots));
 
-  for (size_t i = 0; i < count; i++)
+  for (const LodCell &cell : missing)
   {
-    const LodCell &cell = missing[i].cell;
+    if (requests.size() >= columnSlots)
+      break;
 
     if (cell.level != 0)
     {
       if (coarseSlots == 0)
-        break;
+        continue;
 
       coarseSlots--;
     }
@@ -515,6 +480,16 @@ void ChunkSystem::requestMissingCells(const std::unordered_set<LodCell> &desired
   }
 
   workers.submit(requests);
+}
+
+void ChunkSystem::submitMeshRequests(const glm::vec2 &viewer)
+{
+  std::stable_sort(meshRequests.begin(), meshRequests.end(), [&viewer](const MeshJob &a, const MeshJob &b)
+                   { return lodCellDistance(LodCell{a.chunk.pos.x, a.chunk.pos.z, 0}, viewer) <
+                            lodCellDistance(LodCell{b.chunk.pos.x, b.chunk.pos.z, 0}, viewer); });
+
+  workers.submitMeshes(std::move(meshRequests));
+  meshRequests.clear();
 }
 
 void ChunkSystem::remeshColumns(const std::vector<glm::ivec2> &newColumns)
