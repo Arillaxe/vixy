@@ -33,6 +33,7 @@ struct VSOutput {
     float3 worldPos;
     float bandY;
     float forest;
+    float canopyLight;
     nointerpolation uint32_t textureId;
     nointerpolation uint32_t face;
     nointerpolation float step;
@@ -77,6 +78,19 @@ static const float HEIGHT_SCALE = 64.0;
 static const float HEIGHT_OFFSET = 256.0;
 static const float TINT_MAX = 31.0;
 
+float faceLight(float3 normal) {
+    return max(dot(normal, sunDir), 0.2);
+}
+
+float canopyLight(float3 worldPos) {
+    float3 offset = ubo.cameraPosition - worldPos;
+    float3 toCamera = offset / max(length(offset), 1e-3);
+    float3 weight = abs(toCamera);
+    float3 light = float3(faceLight(float3(sign(toCamera.x), 0, 0)), faceLight(float3(0, sign(toCamera.y), 0)), faceLight(float3(0, 0, sign(toCamera.z))));
+
+    return dot(weight, light) / max(weight.x + weight.y + weight.z, 1e-3);
+}
+
 static const float3 faceNormals[8] = {
     float3(1, 0, 0),
     float3(-1, 0, 0),
@@ -112,6 +126,7 @@ VSOutput vertMain(ChunkVSInput input) {
     }
 
     float2 impostorUv = float2(0.0, 0.0);
+    float canopy = 0.0;
 
     if (face == IMPOSTOR_FACE) {
         float step = input.originScale.w / VOXEL_SIZE;
@@ -133,7 +148,7 @@ VSOutput vertMain(ChunkVSInput input) {
 
         worldPos = float3(center.x + (u - 0.5) * width * axis.x, ground + v * height, center.y + (u - 0.5) * width * axis.y);
         impostorUv = float2(u, 1.0 - v);
-        normal = float3(0.0, 1.0, 0.0);
+        canopy = canopyLight(float3(center.x, ground + 0.5 * height, center.y));
     }
     float3 voxel = worldPos / VOXEL_SIZE;
     float2 uv;
@@ -159,10 +174,14 @@ VSOutput vertMain(ChunkVSInput input) {
     output.pos = mul(ubo.proj, mul(ubo.view, float4(worldPos, 1)));
     output.worldPos = worldPos;
     output.fragTexCoord = uv;
-    output.color = max(dot(normal, sunDir), 0.2);
+    if (face == HEIGHTFIELD_FACE)
+        canopy = canopyLight(worldPos);
+
+    output.color = face == IMPOSTOR_FACE ? canopy : faceLight(normal);
     output.textureId = input.textureId;
     output.bandY = local.y;
     output.forest = forest;
+    output.canopyLight = canopy;
     output.face = face;
     output.step = input.originScale.w / VOXEL_SIZE;
     output.dither = input.dither;
@@ -179,10 +198,11 @@ VSOutput entityVertMain(VSInput input) {
     output.pos = mul(ubo.proj, mul(ubo.view, worldPos));
     output.worldPos = worldPos.xyz;
     output.fragTexCoord = input.inTexCoord;
-    output.color = max(dot(input.normal, sunDir), 0.2);
+    output.color = faceLight(input.normal);
     output.textureId = input.textureId;
     output.bandY = 0.0;
     output.forest = 0.0;
+    output.canopyLight = 0.0;
     output.face = 2;
     output.step = 1.0;
     output.dither = 1.0;
@@ -214,18 +234,22 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
     float4 texel = tex.Sample(vertIn.fragTexCoord);
     float detailFade = smoothstep(ubo.detailFadeStart, ubo.detailFadeEnd, distance);
 
-    if (detailFade > 0.0 && vertIn.face != IMPOSTOR_FACE)
-        texel = lerp(texel, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL), detailFade);
+    Sampler2D forestTex = textures[NonUniformResourceIndex(ubo.forestTextureId)];
 
-    if (vertIn.forest > 0.0) {
-        float4 canopy = textures[NonUniformResourceIndex(ubo.forestTextureId)].SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL);
-        texel.rgb = lerp(texel.rgb, canopy.rgb, vertIn.forest);
-    }
+    if (vertIn.face == IMPOSTOR_FACE)
+        texel.rgb = lerp(texel.rgb, forestTex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL).rgb, detailFade);
+    else if (detailFade > 0.0)
+        texel = lerp(texel, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL), detailFade);
 
     if (texel.a < 0.5)
         discard;
 
     float4 color = texel * vertIn.color;
+
+    if (vertIn.forest > 0.0) {
+        float3 canopy = forestTex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL).rgb * vertIn.canopyLight;
+        color.rgb = lerp(color.rgb, canopy, vertIn.forest);
+    }
     float fog = smoothstep(ubo.fogStart, ubo.fogEnd, distance);
 
     return float4(lerp(color.rgb, ubo.fogColor, fog), color.a);
