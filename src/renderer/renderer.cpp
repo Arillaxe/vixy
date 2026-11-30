@@ -16,14 +16,52 @@ static_assert(BLOCK_TEXTURE_COUNT <= MAX_TEXTURES);
 
 constexpr uint32_t MAX_CHUNK_SLOTS = 100000;
 constexpr uint32_t MAX_DRAW_COUNT = MAX_CHUNK_SLOTS * MAX_DRAWS_PER_CHUNK;
+constexpr uint32_t SHADOW_MAX_DRAW_COUNT = 65536;
+constexpr uint32_t CULL_PASS_COUNT = 1 + SHADOW_CASCADE_COUNT;
+constexpr uint32_t FRAME_DRAW_COUNT = MAX_DRAW_COUNT + SHADOW_MAX_DRAW_COUNT * SHADOW_CASCADE_COUNT;
 constexpr uint32_t NO_SLOT = UINT32_MAX;
 constexpr float LOD_FADE_SECONDS = 0.6f;
-constexpr vk::DeviceSize MAX_DRAW_SIZE = sizeof(vk::DrawIndexedIndirectCommand) * MAX_DRAW_COUNT;
-constexpr vk::DeviceSize MAX_INSTANCE_SIZE = sizeof(ChunkInstance) * MAX_DRAW_COUNT;
+constexpr float MAX_DAY_STEP_SECONDS = 0.25f;
+constexpr float TIME_WINDOW_MARGIN = 10.0f;
+constexpr vk::DeviceSize DRAW_COMMAND_SIZE = sizeof(vk::DrawIndexedIndirectCommand);
+constexpr vk::DeviceSize MAX_DRAW_SIZE = DRAW_COMMAND_SIZE * FRAME_DRAW_COUNT;
+constexpr vk::DeviceSize MAX_INSTANCE_SIZE = sizeof(ChunkInstance) * FRAME_DRAW_COUNT;
 constexpr vk::DeviceSize CHUNK_TABLE_SIZE = sizeof(ChunkCullData) * MAX_CHUNK_SLOTS;
-constexpr vk::DeviceSize DRAW_COUNT_SIZE = sizeof(uint32_t) * MAX_FRAMES_IN_FLIGHT;
+constexpr vk::DeviceSize DRAW_COUNT_SIZE = sizeof(uint32_t) * MAX_FRAMES_IN_FLIGHT * CULL_PASS_COUNT;
 
 static_assert(sizeof(vk::DrawIndexedIndirectCommand) == 20);
+static_assert(BLOCK_TEXTURE_COUNT <= 32, "cutoutTextureMask has one bit per texture");
+
+namespace
+{
+	uint32_t passDrawBase(uint32_t frameIndex, uint32_t pass)
+	{
+		return FRAME_DRAW_COUNT * frameIndex + (pass == 0 ? 0 : MAX_DRAW_COUNT + (pass - 1) * SHADOW_MAX_DRAW_COUNT);
+	}
+
+	uint32_t passMaxDraws(uint32_t pass)
+	{
+		return pass == 0 ? MAX_DRAW_COUNT : SHADOW_MAX_DRAW_COUNT;
+	}
+
+	uint32_t passCountIndex(uint32_t frameIndex, uint32_t pass)
+	{
+		return frameIndex * CULL_PASS_COUNT + pass;
+	}
+
+	uint32_t cutoutTextureMask()
+	{
+		uint32_t mask = 0;
+
+		for (uint32_t texture = 0; texture < BLOCK_TEXTURE_COUNT; texture++)
+		{
+			if (isCutoutTexture(texture))
+				mask |= 1u << texture;
+		}
+
+		return mask;
+	}
+} // namespace
 
 Renderer::Renderer(Window &win, Scene &_scene, Camera &cam, ThreadQueue<ChunkMeshMessage> &mQueue, ThreadQueue<MeshAllocation> &fQueue)
 		: window(win),
@@ -33,7 +71,8 @@ Renderer::Renderer(Window &win, Scene &_scene, Camera &cam, ThreadQueue<ChunkMes
 			gpuSwapchain(gpuContext, win, gpuResource, gpuSynchronization),
 			scene(_scene),
 			commandBuffers(gpuCommand.createCommandBuffers(MAX_FRAMES_IN_FLIGHT)),
-			mainPipeline(gpuContext, gpuSwapchain, gpuResource),
+			shadowMap(gpuContext, gpuResource),
+			mainPipeline(gpuContext, gpuSwapchain, gpuResource, shadowMap.getFormat()),
 			cullPipeline(gpuContext, gpuResource),
 			camera(cam),
 			queryPool(
@@ -74,6 +113,28 @@ Renderer::Renderer(Window &win, Scene &_scene, Camera &cam, ThreadQueue<ChunkMes
 		[[maybe_unused]] uint32_t id = loadTexture(BLOCK_TEXTURE_PATHS[slot]);
 		assert(id == slot);
 	}
+
+	bindShadowMap();
+}
+
+void Renderer::bindShadowMap()
+{
+	vk::DescriptorImageInfo imageInfo{
+			.sampler = shadowMap.getSampler(),
+			.imageView = shadowMap.getArrayView(),
+			.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+	};
+
+	vk::WriteDescriptorSet write{
+			.dstSet = *mainPipeline.getDescriptorSet(),
+			.dstBinding = 2,
+			.dstArrayElement = 0,
+			.descriptorCount = 1,
+			.descriptorType = vk::DescriptorType::eCombinedImageSampler,
+			.pImageInfo = &imageInfo,
+	};
+
+	gpuContext.getDevice().updateDescriptorSets(write, {});
 }
 
 uint32_t Renderer::loadTexture(const std::string &filename)
@@ -358,7 +419,7 @@ void Renderer::updateFades()
 	std::erase_if(fadingOut, advanceFadeOut);
 }
 
-void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
+void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades)
 {
 	memoryBarrier(
 			commandBuffer,
@@ -389,7 +450,7 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
 		dirtySlots.clear();
 	}
 
-	commandBuffer.fillBuffer(*drawCountBuffer, sizeof(uint32_t) * frameIndex, sizeof(uint32_t), 0);
+	commandBuffer.fillBuffer(*drawCountBuffer, sizeof(uint32_t) * passCountIndex(frameIndex, 0), sizeof(uint32_t) * CULL_PASS_COUNT, 0);
 
 	memoryBarrier(
 			commandBuffer,
@@ -398,24 +459,34 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
 			vk::PipelineStageFlagBits2::eComputeShader,
 			vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite);
 
-	float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
-	FrustumCuller culler(camera, aspectRatio);
+	auto dispatchPass = [&](uint32_t pass, const FrustumCuller &culler, const glm::vec3 &viewPoint, bool directional)
+	{
+		CullPushConstants pushConstants{
+				.viewPoint = viewPoint,
+				.directional = directional ? 1u : 0u,
+				.slotCount = slotCount,
+				.outputBase = passDrawBase(frameIndex, pass),
+				.countIndex = passCountIndex(frameIndex, pass),
+				.maxDraws = passMaxDraws(pass),
+		};
 
-	CullPushConstants pushConstants{
-			.cameraPosition = camera.position,
-			.chunkSize = static_cast<float>(CHUNK_SIZE),
-			.slotCount = slotCount,
-			.outputBase = MAX_DRAW_COUNT * frameIndex,
-			.countIndex = frameIndex,
-			.maxDraws = MAX_DRAW_COUNT,
+		const auto &planes = culler.getPlanes();
+
+		for (uint32_t i = 0; i < 6; i++)
+			pushConstants.planes[i] = glm::vec4(planes[i].normal, planes[i].d);
+
+		cullPipeline.dispatch(commandBuffer, pushConstants);
 	};
 
-	const auto &planes = culler.getPlanes();
+	float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
 
-	for (uint32_t i = 0; i < 6; i++)
-		pushConstants.planes[i] = glm::vec4(planes[i].normal, planes[i].d);
+	dispatchPass(0, FrustumCuller(camera, aspectRatio), camera.position, false);
 
-	cullPipeline.dispatch(commandBuffer, pushConstants);
+	if (shadowsEnabled)
+	{
+		for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
+			dispatchPass(1 + cascade, FrustumCuller(cascades.cascades[cascade].viewProjection), cascades.lightDirection, true);
+	}
 
 	memoryBarrier(
 			commandBuffer,
@@ -423,6 +494,163 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer)
 			vk::AccessFlagBits2::eShaderStorageWrite,
 			vk::PipelineStageFlagBits2::eDrawIndirect | vk::PipelineStageFlagBits2::eVertexAttributeInput,
 			vk::AccessFlagBits2::eIndirectCommandRead | vk::AccessFlagBits2::eVertexAttributeRead);
+}
+
+void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades)
+{
+	const vk::ImageSubresourceRange allLayers{
+			.aspectMask = vk::ImageAspectFlagBits::eDepth,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = SHADOW_CASCADE_COUNT,
+	};
+
+	if (!shadowsEnabled)
+	{
+		vk::ImageMemoryBarrier2 toSampledOnly{
+				.srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+				.srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
+				.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+				.dstAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
+				.oldLayout = vk::ImageLayout::eUndefined,
+				.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.image = shadowMap.getImage(),
+				.subresourceRange = allLayers,
+		};
+
+		commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &toSampledOnly});
+		return;
+	}
+
+	vk::ImageMemoryBarrier2 toAttachment{
+			.srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+			.srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
+			.dstStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+			.dstAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+			.oldLayout = vk::ImageLayout::eUndefined,
+			.newLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = shadowMap.getImage(),
+			.subresourceRange = allLayers,
+	};
+
+	commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &toAttachment});
+
+	const vk::Extent2D extent = shadowMap.getExtent();
+	const vk::Viewport viewport{
+			.x = 0.0f,
+			.y = 0.0f,
+			.width = static_cast<float>(extent.width),
+			.height = static_cast<float>(extent.height),
+			.minDepth = 0.0f,
+			.maxDepth = 1.0f,
+	};
+	const vk::Rect2D scissor{.offset = {0, 0}, .extent = extent};
+	std::array<vk::Buffer, 2> chunkVertexBuffers{*vertexBuffer, *instanceBuffer};
+	std::array<vk::DeviceSize, 2> chunkVertexOffsets{0, 0};
+
+	for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
+	{
+		vk::RenderingAttachmentInfo depthAttachment{
+				.imageView = shadowMap.getLayerView(cascade),
+				.imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+				.loadOp = vk::AttachmentLoadOp::eClear,
+				.storeOp = vk::AttachmentStoreOp::eStore,
+				.clearValue = vk::ClearDepthStencilValue(1.0f, 0),
+		};
+
+		vk::RenderingInfo renderingInfo{
+				.renderArea = scissor,
+				.layerCount = 1,
+				.colorAttachmentCount = 0,
+				.pDepthAttachment = &depthAttachment,
+		};
+
+		commandBuffer.beginRendering(renderingInfo);
+		commandBuffer.setViewport(0, viewport);
+		commandBuffer.setScissor(0, scissor);
+		commandBuffer.setPrimitiveTopology(vk::PrimitiveTopology::eTriangleList);
+		commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getShadowPipeline());
+		commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, mainPipeline.getPipelineLayout(), 0, *mainPipeline.getDescriptorSet(), mainPipeline.getGpuUbo().getDynamicOffset(frameIndex));
+
+		PushConstants pushConstants{.model = cascades.cascades[cascade].viewProjection};
+
+		commandBuffer.pushConstants<PushConstants>(mainPipeline.getPipelineLayout(), vk::ShaderStageFlagBits::eVertex, 0, pushConstants);
+		commandBuffer.bindVertexBuffers(0, chunkVertexBuffers, chunkVertexOffsets);
+		commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<ChunkIndex>::value);
+		commandBuffer.drawIndexedIndirectCount(
+				*indirectBuffer,
+				DRAW_COMMAND_SIZE * passDrawBase(frameIndex, 1 + cascade),
+				*drawCountBuffer,
+				sizeof(uint32_t) * passCountIndex(frameIndex, 1 + cascade),
+				SHADOW_MAX_DRAW_COUNT,
+				sizeof(vk::DrawIndexedIndirectCommand));
+		commandBuffer.endRendering();
+	}
+
+	vk::ImageMemoryBarrier2 toSampled{
+			.srcStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+			.srcAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+			.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+			.dstAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
+			.oldLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+			.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = shadowMap.getImage(),
+			.subresourceRange = allLayers,
+	};
+
+	commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &toSampled});
+}
+
+UniformBufferObject Renderer::buildUniforms(const SkyState &sky, const ShadowCascades &cascades, float deltaSeconds)
+{
+	const float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
+	const glm::mat4 view = camera.viewMatrix();
+	glm::mat4 projection = camera.projectionMatrix(aspectRatio);
+	projection[1][1] *= -1;
+
+	UniformBufferObject ubo{};
+
+	ubo.view = view;
+	ubo.projection = projection;
+	ubo.skyMatrix = glm::inverse(projection * glm::mat4(glm::mat3(view)));
+
+	for (uint32_t i = 0; i < SHADOW_CASCADE_COUNT; i++)
+	{
+		ubo.shadowMatrices[i] = cascades.cascades[i].viewProjection;
+		ubo.cascadeSplits[i] = cascades.cascades[i].splitFar;
+		ubo.cascadeTexelSizes[i] = cascades.cascades[i].texelSize;
+	}
+
+	ubo.cameraPosition = camera.position;
+	ubo.deltaTime = deltaSeconds * 1000.0f;
+	ubo.cameraForward = camera.rotation * glm::vec3(0.0f, 0.0f, -1.0f);
+	ubo.shadowDistance = SHADOW_DISTANCE;
+	ubo.fogColor = sky.horizonColor;
+	ubo.fogStart = FOG_START;
+	ubo.zenithColor = sky.zenithColor;
+	ubo.fogEnd = FOG_END;
+	ubo.lightDirection = cascades.lightDirection;
+	ubo.detailFadeStart = DETAIL_FADE_START;
+	ubo.lightColor = sky.lightColor;
+	ubo.detailFadeEnd = DETAIL_FADE_END;
+	ubo.skyAmbient = sky.skyAmbient;
+	ubo.starVisibility = sky.starVisibility;
+	ubo.groundAmbient = sky.groundAmbient;
+	ubo.starRotation = sky.starRotation;
+	ubo.sunDirection = sky.sunDirection;
+	ubo.shadowsEnabled = shadowsEnabled ? 1.0f : 0.0f;
+	ubo.moonDirection = sky.moonDirection;
+	ubo.cutoutTextureMask = cutoutTextureMask();
+	ubo.sunColor = sky.sunColor;
+
+	return ubo;
 }
 
 void Renderer::render()
@@ -466,7 +694,19 @@ void Renderer::render()
 
 	applyMeshMessages();
 	updateFades();
-	recordCulling(commandBuffer);
+
+	const auto frameTime = std::chrono::steady_clock::now();
+	const float deltaSeconds = std::min(std::chrono::duration<float>(frameTime - lastFrameTime).count(), MAX_DAY_STEP_SECONDS);
+	lastFrameTime = frameTime;
+	dayCycle.advance(deltaSeconds);
+
+	const float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
+	const SkyState sky = skyStateAt(dayCycle.getTimeOfDay());
+	const ShadowCascades cascades = computeShadowCascades(camera, aspectRatio, sky.lightDirection);
+	const UniformBufferObject uniforms = buildUniforms(sky, cascades, deltaSeconds);
+
+	recordCulling(commandBuffer, cascades);
+	recordShadows(commandBuffer, cascades);
 
 	transitionImageLayout(
 			commandBuffer,
@@ -501,7 +741,7 @@ void Renderer::render()
 			vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 			vk::ImageAspectFlagBits::eDepth);
 
-	vk::ClearValue clearColor = vk::ClearColorValue(SKY_COLOR.r, SKY_COLOR.g, SKY_COLOR.b, 1.0f);
+	vk::ClearValue clearColor = vk::ClearColorValue(sky.horizonColor.r, sky.horizonColor.g, sky.horizonColor.b, 1.0f);
 	vk::ClearValue clearDepth = vk::ClearDepthStencilValue(0.0f, 0);
 
 	vk::RenderingAttachmentInfo attachmentInfo = {
@@ -547,8 +787,11 @@ void Renderer::render()
 	commandBuffer.setScissor(0, scissor);
 	commandBuffer.setPrimitiveTopology(vk::PrimitiveTopology::eTriangleList);
 
-	commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getEntityPipeline());
+	commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getSkyPipeline());
 	commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, mainPipeline.getPipelineLayout(), 0, *mainPipeline.getDescriptorSet(), mainPipeline.getGpuUbo().getDynamicOffset(frameIndex));
+	commandBuffer.draw(3, 1, 0, 0);
+
+	commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getEntityPipeline());
 
 	for (auto &entity : entities)
 	{
@@ -586,9 +829,9 @@ void Renderer::render()
 	commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexTypeValue<ChunkIndex>::value);
 	commandBuffer.drawIndexedIndirectCount(
 			*indirectBuffer,
-			MAX_DRAW_SIZE * frameIndex,
+			DRAW_COMMAND_SIZE * passDrawBase(frameIndex, 0),
 			*drawCountBuffer,
-			sizeof(uint32_t) * frameIndex,
+			sizeof(uint32_t) * passCountIndex(frameIndex, 0),
 			MAX_DRAW_COUNT,
 			sizeof(vk::DrawIndexedIndirectCommand));
 
@@ -623,7 +866,7 @@ void Renderer::render()
 	commandBuffer.end();
 
 
-	mainPipeline.getGpuUbo().updateUniformBuffer(camera, frameIndex);
+	mainPipeline.getGpuUbo().updateUniformBuffer(uniforms, frameIndex);
 
 	vk::PipelineStageFlags waitDestinationStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
 	const vk::SubmitInfo submitInfo{
@@ -691,7 +934,33 @@ void Renderer::drawGUI()
 	ImGui::Text("Triangles: %u", totalIndices / 3);
 
 	constexpr double MIB = 1024.0 * 1024.0;
-	ImGui::Text("Vertex memory: %.1f / %.0f MiB (largest free %.1f MiB)", meshMemoryStats.vertexUsed / MIB, VERTEX_BUFFER_SIZE / MIB, meshMemoryStats.vertexLargestFree / MIB);
-	ImGui::Text("Index memory: %.1f / %.0f MiB (largest free %.1f MiB)", meshMemoryStats.indexUsed / MIB, INDEX_BUFFER_SIZE / MIB, meshMemoryStats.indexLargestFree / MIB);
+	ImGui::Text("Vertex memory: %.1f / %.0f MiB, %.0f%% (largest free %.1f MiB)", meshMemoryStats.vertexUsed / MIB, VERTEX_BUFFER_SIZE / MIB, 100.0 * meshMemoryStats.vertexUsed / VERTEX_BUFFER_SIZE, meshMemoryStats.vertexLargestFree / MIB);
+	ImGui::Text("Index memory: %.1f / %.0f MiB, %.0f%% (largest free %.1f MiB)", meshMemoryStats.indexUsed / MIB, INDEX_BUFFER_SIZE / MIB, 100.0 * meshMemoryStats.indexUsed / INDEX_BUFFER_SIZE, meshMemoryStats.indexLargestFree / MIB);
+	ImGui::End();
+
+	drawTimeGUI();
+}
+
+void Renderer::drawTimeGUI()
+{
+	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - TIME_WINDOW_MARGIN, TIME_WINDOW_MARGIN), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+	ImGui::Begin("Time", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+
+	float hours = dayCycle.getTimeOfDay() * 24.0f;
+
+	if (ImGui::SliderFloat("Time of day", &hours, 0.0f, 24.0f, "%.2f h"))
+		dayCycle.setTimeOfDay(hours / 24.0f);
+
+	float minutes = dayCycle.getDayLength() / 60.0f;
+
+	if (ImGui::SliderFloat("Day length", &minutes, MIN_DAY_LENGTH_SECONDS / 60.0f, MAX_DAY_LENGTH_SECONDS / 60.0f, "%.1f min", ImGuiSliderFlags_Logarithmic))
+		dayCycle.setDayLength(minutes * 60.0f);
+
+	bool paused = dayCycle.isPaused();
+
+	if (ImGui::Checkbox("Pause", &paused))
+		dayCycle.setPaused(paused);
+
+	ImGui::Checkbox("Shadows", &shadowsEnabled);
 	ImGui::End();
 }

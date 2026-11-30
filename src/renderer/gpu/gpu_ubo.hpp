@@ -4,7 +4,7 @@
 #include <renderer/gpu/gpu_context.hpp>
 #include <renderer/gpu/gpu_resource.hpp>
 #include <renderer/gpu/gpu_swapchain.hpp>
-#include <core/camera.hpp>
+#include <renderer/ubo.hpp>
 
 class GpuUbo
 {
@@ -25,7 +25,7 @@ public:
   vk::raii::Buffer &getUniformBuffer() { return uniformBuffer; }
   uint32_t getDynamicOffset(uint32_t frameIndex) const { return static_cast<uint32_t>(frameStride * frameIndex); }
 
-  void updateUniformBuffer(Camera &camera, uint32_t frameIndex);
+  void updateUniformBuffer(const UniformBufferObject &ubo, uint32_t frameIndex);
 };
 
 #endif // GPU_UBO_HPP

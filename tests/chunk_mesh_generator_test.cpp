@@ -10,6 +10,7 @@ struct DecodedVertex
   glm::ivec3 position;
   uint32_t face;
   uint32_t textureId;
+  uint32_t ao;
 };
 
 DecodedVertex decode(const ChunkVertex &vertex)
@@ -18,7 +19,8 @@ DecodedVertex decode(const ChunkVertex &vertex)
   return {
       {static_cast<int>(d & 31u), static_cast<int>((d >> 5) & 31u), static_cast<int>((d >> 10) & 31u)},
       (d >> 15) & 7u,
-      vertex.textureId,
+      ChunkVertex::withAo(vertex.textureId, 0),
+      ChunkVertex::ao(vertex.textureId),
   };
 }
 
@@ -697,5 +699,5 @@ TEST_CASE("only side faces with a different sideBelow texture carry a band textu
   ChunkMeshGenerator generator(world);
 
   for (const Quad &quad : getQuads(generator.getChunkMesh(chunk)))
-    CHECK((quad.textureId >> ChunkVertex::BAND_TEXTURE_SHIFT) == 0);
+    CHECK(ChunkVertex::bandTexture(quad.textureId) == 0);
 }

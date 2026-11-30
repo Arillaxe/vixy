@@ -17,6 +17,10 @@
 #include <renderer/gui.hpp>
 #include <renderer/mesh_allocator.hpp>
 #include <renderer/texture_manager.hpp>
+#include <renderer/shadow_map.hpp>
+#include <renderer/ubo.hpp>
+#include <core/sky.hpp>
+#include <core/shadow_cascades.hpp>
 
 struct ChunkDrawEntry
 {
@@ -46,6 +50,7 @@ private:
   GpuSwapchain gpuSwapchain;
   Scene &scene;
   vk::raii::CommandBuffers commandBuffers;
+  ShadowMap shadowMap;
   MainPipeline mainPipeline;
   CullPipeline cullPipeline;
   Camera &camera;
@@ -84,6 +89,9 @@ private:
   ChunkCullData *chunkStaging = nullptr;
   TextureManager textureManager;
   vk::raii::Sampler sampler;
+  DayCycle dayCycle;
+  bool shadowsEnabled = true;
+  std::chrono::steady_clock::time_point lastFrameTime = std::chrono::steady_clock::now();
 
   void transitionImageLayout(
       vk::raii::CommandBuffer &commandBuffer,
@@ -98,7 +106,11 @@ private:
   void applyMeshMessages();
   void updateFades();
   void releaseSlot(uint32_t slot, const MeshAllocation &allocation);
-  void recordCulling(vk::raii::CommandBuffer &commandBuffer);
+  void recordCulling(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades);
+  void recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades);
+  void bindShadowMap();
+  UniformBufferObject buildUniforms(const SkyState &sky, const ShadowCascades &cascades, float deltaSeconds);
+  void drawTimeGUI();
   void memoryBarrier(
       vk::raii::CommandBuffer &commandBuffer,
       vk::PipelineStageFlags2 srcStageMask,

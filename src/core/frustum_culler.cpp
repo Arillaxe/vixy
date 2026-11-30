@@ -13,8 +13,10 @@ Plane makePlane(float a, float b, float c, float d)
 }
 
 FrustumCuller::FrustumCuller(const Camera &camera, float aspectRatio)
+    : FrustumCuller(camera.projectionMatrix(aspectRatio) * camera.viewMatrix()) {}
+
+FrustumCuller::FrustumCuller(const glm::mat4 &vp)
 {
-  glm::mat4 vp = camera.projectionMatrix(aspectRatio) * camera.viewMatrix();
 
   // Left
   planes[0] = makePlane(

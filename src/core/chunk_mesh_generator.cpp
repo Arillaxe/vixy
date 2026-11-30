@@ -6,6 +6,33 @@
 
 namespace
 {
+  constexpr int ROW_AXIS[3] = {1, 0, 0};
+  constexpr int BIT_AXIS[3] = {2, 2, 1};
+
+  glm::ivec3 faceVoxel(Axis axis, int slice, int row, int bit)
+  {
+    switch (axis)
+    {
+    case Axis::X:
+      return {slice, row, bit};
+    case Axis::Y:
+      return {row, slice, bit};
+    case Axis::Z:
+    default:
+      return {row, bit, slice};
+    }
+  }
+
+  bool uniformAlongBit(uint32_t key)
+  {
+    return aoKeyCorner(key, false, false) == aoKeyCorner(key, false, true) && aoKeyCorner(key, true, false) == aoKeyCorner(key, true, true);
+  }
+
+  bool uniformAlongRow(uint32_t key)
+  {
+    return aoKeyCorner(key, false, false) == aoKeyCorner(key, true, false) && aoKeyCorner(key, false, true) == aoKeyCorner(key, true, true);
+  }
+
   std::array<glm::ivec3, 4> quadCorners(Axis axis, bool positive, int slice, int row, int bit, int width, int height)
   {
     switch (axis)
@@ -76,6 +103,61 @@ BinaryGrids ChunkMeshGenerator::getBinaryGrids(Chunk &chunk, uint32_t material)
   return grids;
 }
 
+void ChunkMeshGenerator::buildOccluders(Chunk &chunk, const ChunkBorders &borders)
+{
+  occluders = borders.occluders;
+
+  constexpr uint32_t interior = ((1u << CHUNK_SIZE) - 1) << 1;
+
+  for (int x = 0; x < CHUNK_SIZE; x++)
+  {
+    for (int y = 0; y < CHUNK_SIZE; y++)
+    {
+      uint32_t &row = occluders[paddedIndex(x, y)];
+      row &= ~interior;
+
+      for (int z = 0; z < CHUNK_SIZE; z++)
+      {
+        if (chunk.getVoxel(x, y, z).type != BLOCK_AIR)
+          row |= 1u << (z + 1);
+      }
+    }
+  }
+}
+
+uint32_t ChunkMeshGenerator::aoKey(Axis axis, bool positive, int slice, int row, int bit) const
+{
+  const int normalAxis = static_cast<int>(axis);
+  const int rowAxis = ROW_AXIS[normalAxis];
+  const int bitAxis = BIT_AXIS[normalAxis];
+
+  glm::ivec3 front = faceVoxel(axis, slice, row, bit);
+  front[normalAxis] += positive ? 1 : -1;
+
+  auto occluded = [this](const glm::ivec3 &p)
+  {
+    return (occluders[paddedIndex(p.x, p.y)] >> (p.z + 1)) & 1u;
+  };
+
+  uint32_t key = 0;
+
+  for (int rowSign = 0; rowSign < 2; rowSign++)
+  {
+    for (int bitSign = 0; bitSign < 2; bitSign++)
+    {
+      glm::ivec3 rowOffset(0);
+      glm::ivec3 bitOffset(0);
+      rowOffset[rowAxis] = rowSign ? 1 : -1;
+      bitOffset[bitAxis] = bitSign ? 1 : -1;
+
+      const uint32_t ao = voxelAo(occluded(front + rowOffset), occluded(front + bitOffset), occluded(front + rowOffset + bitOffset));
+      key |= packAoKeyCorner(ao, rowSign != 0, bitSign != 0);
+    }
+  }
+
+  return key;
+}
+
 void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const ChunkBorders &borders)
 {
   constexpr uint32_t high = 1u << (CHUNK_SIZE + 1);
@@ -107,38 +189,84 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
   assert(world);
   ChunkBorders borders{};
 
-  constexpr uint16_t fullRow = 0xffff;
-  const glm::ivec3 &pos = chunk.pos;
-
-  auto fillFace = [&](uint32_t face, glm::ivec3 offset, auto &&voxelAt)
+  struct Neighbor
   {
-    const glm::ivec3 neighborPos = pos + offset;
-
-    if (Chunk *neighbor = world->getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
-    {
-      for (int i = 0; i < CHUNK_SIZE; i++)
-      {
-        for (int j = 0; j < CHUNK_SIZE; j++)
-        {
-          if (isOpaqueBlock(voxelAt(*neighbor, i, j).type))
-            borders.faces[face][i] |= static_cast<uint16_t>(1u << j);
-        }
-      }
-    }
-    else if (world->isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
-    {
-      borders.faces[face].fill(fullRow);
-    }
+    Chunk *chunk = nullptr;
+    bool solid = false;
   };
 
-  constexpr int last = CHUNK_SIZE - 1;
+  std::array<Neighbor, 27> neighbors{};
 
-  fillFace(FACE_POS_X, {1, 0, 0}, [](Chunk &c, int y, int z) -> Voxel & { return c.getVoxel(0, y, z); });
-  fillFace(FACE_NEG_X, {-1, 0, 0}, [](Chunk &c, int y, int z) -> Voxel & { return c.getVoxel(last, y, z); });
-  fillFace(FACE_POS_Y, {0, 1, 0}, [](Chunk &c, int x, int z) -> Voxel & { return c.getVoxel(x, 0, z); });
-  fillFace(FACE_NEG_Y, {0, -1, 0}, [](Chunk &c, int x, int z) -> Voxel & { return c.getVoxel(x, last, z); });
-  fillFace(FACE_POS_Z, {0, 0, 1}, [](Chunk &c, int x, int y) -> Voxel & { return c.getVoxel(x, y, 0); });
-  fillFace(FACE_NEG_Z, {0, 0, -1}, [](Chunk &c, int x, int y) -> Voxel & { return c.getVoxel(x, y, last); });
+  auto neighborIndex = [](int dx, int dy, int dz)
+  {
+    return (dx + 1) * 9 + (dy + 1) * 3 + (dz + 1);
+  };
+
+  for (int dx = -1; dx <= 1; dx++)
+  {
+    for (int dy = -1; dy <= 1; dy++)
+    {
+      for (int dz = -1; dz <= 1; dz++)
+      {
+        if (dx == 0 && dy == 0 && dz == 0)
+          continue;
+
+        const glm::ivec3 pos = chunk.pos + glm::ivec3(dx, dy, dz);
+        Neighbor &neighbor = neighbors[neighborIndex(dx, dy, dz)];
+
+        neighbor.chunk = world->getChunk(pos.x, pos.y, pos.z);
+        neighbor.solid = !neighbor.chunk && world->isImplicitSolid(pos.x, pos.y, pos.z);
+      }
+    }
+  }
+
+  auto chunkOffset = [](int v)
+  {
+    return v < 0 ? -1 : v >= CHUNK_SIZE ? 1
+                                         : 0;
+  };
+
+  for (int x = -1; x <= CHUNK_SIZE; x++)
+  {
+    for (int y = -1; y <= CHUNK_SIZE; y++)
+    {
+      for (int z = -1; z <= CHUNK_SIZE; z++)
+      {
+        const int dx = chunkOffset(x);
+        const int dy = chunkOffset(y);
+        const int dz = chunkOffset(z);
+
+        if (dx == 0 && dy == 0 && dz == 0)
+        {
+          z = CHUNK_SIZE - 1;
+          continue;
+        }
+
+        const Neighbor &neighbor = neighbors[neighborIndex(dx, dy, dz)];
+        uint32_t type = BLOCK_AIR;
+
+        if (neighbor.chunk)
+          type = neighbor.chunk->getVoxel(x - dx * CHUNK_SIZE, y - dy * CHUNK_SIZE, z - dz * CHUNK_SIZE).type;
+        else if (neighbor.solid)
+          type = BLOCK_DIRT;
+
+        if (type == BLOCK_AIR)
+          continue;
+
+        borders.setOccluder(x, y, z);
+
+        if (std::abs(dx) + std::abs(dy) + std::abs(dz) != 1 || !isOpaqueBlock(type))
+          continue;
+
+        if (dx != 0)
+          borders.faces[dx > 0 ? FACE_POS_X : FACE_NEG_X][y] |= static_cast<uint16_t>(1u << z);
+        else if (dy != 0)
+          borders.faces[dy > 0 ? FACE_POS_Y : FACE_NEG_Y][x] |= static_cast<uint16_t>(1u << z);
+        else
+          borders.faces[dz > 0 ? FACE_POS_Z : FACE_NEG_Z][x] |= static_cast<uint16_t>(1u << y);
+      }
+    }
+  }
 
   return borders;
 }
@@ -194,10 +322,18 @@ void ChunkMeshGenerator::emitQuad(
     std::vector<ChunkVertex> &vertices,
     std::vector<uint32_t> &indices,
     uint32_t material,
+    uint32_t aoKey,
     const Heightmap *smoothHeights)
 {
   const bool positive = axisDirection == AxisDirection::Positive;
   const auto [v0, v1, v2, v3] = quadCorners(axis, positive, slice, row, bit, width, height);
+  const bool swapped = axis == Axis::Y;
+  const std::array<uint32_t, 4> ao = {
+      aoKeyCorner(aoKey, false, false),
+      swapped ? aoKeyCorner(aoKey, true, false) : aoKeyCorner(aoKey, false, true),
+      swapped ? aoKeyCorner(aoKey, false, true) : aoKeyCorner(aoKey, true, false),
+      aoKeyCorner(aoKey, true, true),
+  };
 
   uint32_t face = static_cast<uint32_t>(axis) * 2 + (positive ? 0 : 1);
 
@@ -212,7 +348,7 @@ void ChunkMeshGenerator::emitQuad(
 
   uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
 
-  auto pushVertex = [&](const glm::ivec3 &p)
+  auto pushVertex = [&](const glm::ivec3 &p, uint32_t vertexAo)
   {
     assert(glm::all(glm::greaterThanEqual(p, glm::ivec3(0))) && glm::all(glm::lessThanEqual(p, glm::ivec3(CHUNK_SIZE))));
     uint32_t data = ChunkVertex::pack(p.x, p.y, p.z, face);
@@ -222,24 +358,34 @@ void ChunkMeshGenerator::emitQuad(
 
     vertices.push_back({
         data,
-        textureId,
+        ChunkVertex::withAo(textureId, vertexAo),
     });
   };
 
-  pushVertex(v0);
-  pushVertex(v1);
-  pushVertex(v2);
-  pushVertex(v3);
+  pushVertex(v0, ao[0]);
+  pushVertex(v1, ao[1]);
+  pushVertex(v2, ao[2]);
+  pushVertex(v3, ao[3]);
+
+  const bool flip = flipsQuadDiagonal(ao[0], ao[1], ao[2], ao[3]);
 
   if (positive)
   {
-    indices.insert(indices.end(), {baseVertex + 0, baseVertex + 2, baseVertex + 1,
-                                   baseVertex + 1, baseVertex + 2, baseVertex + 3});
+    if (flip)
+      indices.insert(indices.end(), {baseVertex + 0, baseVertex + 2, baseVertex + 3,
+                                     baseVertex + 0, baseVertex + 3, baseVertex + 1});
+    else
+      indices.insert(indices.end(), {baseVertex + 0, baseVertex + 2, baseVertex + 1,
+                                     baseVertex + 1, baseVertex + 2, baseVertex + 3});
   }
   else
   {
-    indices.insert(indices.end(), {baseVertex + 0, baseVertex + 1, baseVertex + 2,
-                                   baseVertex + 1, baseVertex + 3, baseVertex + 2});
+    if (flip)
+      indices.insert(indices.end(), {baseVertex + 0, baseVertex + 1, baseVertex + 3,
+                                     baseVertex + 0, baseVertex + 3, baseVertex + 2});
+    else
+      indices.insert(indices.end(), {baseVertex + 0, baseVertex + 1, baseVertex + 2,
+                                     baseVertex + 1, baseVertex + 3, baseVertex + 2});
   }
 }
 
@@ -290,7 +436,7 @@ void ChunkMeshGenerator::emitSmoothFaces(
         if (!smooth)
           continue;
 
-        emitQuad(axis, axisDirection, j, i, bit, 1, 1, vertices, indices, material, &heights);
+        emitQuad(axis, axisDirection, j, i, bit, 1, 1, vertices, indices, material, aoKey(axis, positive, j, i, bit), &heights);
         row &= ~(1u << bit);
       }
     }
@@ -305,6 +451,8 @@ void ChunkMeshGenerator::greedyMeshFaces(
     std::vector<uint32_t> &indices,
     uint32_t material)
 {
+  const bool positive = axisDirection == AxisDirection::Positive;
+
   for (int i = 0; i < CHUNK_SIZE; i++)
   {
     for (int j = 0; j < CHUNK_SIZE; j++)
@@ -313,21 +461,40 @@ void ChunkMeshGenerator::greedyMeshFaces(
 
       while (row > 0)
       {
-        uint32_t offset = std::countr_zero(row);
-        uint32_t offsetedRow = row >> offset;
-        uint32_t height = std::countr_one(offsetedRow);
-        uint32_t mask = ((1u << height) - 1) << offset;
+        const int offset = std::countr_zero(row);
+        const uint32_t key = aoKey(axis, positive, j, i, offset);
+        int height = 1;
 
-        uint32_t width = 1;
-        for (int k = i + 1; k < CHUNK_SIZE; k++)
+        if (uniformAlongBit(key))
         {
-          if ((swizzledFaces[k + 1][j + 1] & mask) != mask)
-            break;
-          width++;
-          swizzledFaces[k + 1][j + 1] &= ~mask;
+          while (offset + height < CHUNK_SIZE && ((row >> (offset + height)) & 1u) && aoKey(axis, positive, j, i, offset + height) == key)
+            height++;
         }
 
-        emitQuad(axis, axisDirection, j, i, offset, width, height, vertices, indices, material);
+        const uint32_t mask = ((1u << height) - 1) << offset;
+        uint32_t width = 1;
+
+        if (uniformAlongRow(key))
+        {
+          for (int k = i + 1; k < CHUNK_SIZE; k++)
+          {
+            if ((swizzledFaces[k + 1][j + 1] & mask) != mask)
+              break;
+
+            bool sameAo = true;
+
+            for (int b = offset; b < offset + height && sameAo; b++)
+              sameAo = aoKey(axis, positive, j, k, b) == key;
+
+            if (!sameAo)
+              break;
+
+            width++;
+            swizzledFaces[k + 1][j + 1] &= ~mask;
+          }
+        }
+
+        emitQuad(axis, axisDirection, j, i, offset, static_cast<int>(width), height, vertices, indices, material, key);
 
         row &= ~mask;
       }
@@ -346,6 +513,7 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
 
   BinaryGrids solid = getBinaryGrids(chunk, BLOCK_AIR);
   applyBorders(solid, borders);
+  buildOccluders(chunk, borders);
 
   std::array<BinaryGrids, BLOCK_TYPE_COUNT> occupancy{};
 

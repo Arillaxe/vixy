@@ -1,4 +1,5 @@
 #include <core/heightfield_mesh.hpp>
+#include <core/chunk_mesh.hpp>
 #include <core/block.hpp>
 #include <core/math.hpp>
 #include <core/voxel.hpp>
@@ -26,6 +27,15 @@ namespace
       {0.0f, 0.0f, -1.0f},
   }};
 
+  constexpr uint32_t AO_OPEN = ChunkVertex::AO_OPEN;
+  constexpr uint32_t TREE_GROUND_AO = 1;
+  constexpr uint32_t TREE_CANOPY_SHADE_AO = 1;
+  constexpr uint32_t LEAF_UNDERSIDE_AO = 2;
+
+  using CornerAo = std::array<uint32_t, 4>;
+
+  constexpr CornerAo OPEN_AO = {AO_OPEN, AO_OPEN, AO_OPEN, AO_OPEN};
+
   struct WallPiece
   {
     int bottom = 0;
@@ -33,11 +43,20 @@ namespace
     uint32_t direction = 0;
     uint32_t texture = 0;
     uint32_t band = 0;
+    CornerAo ao = OPEN_AO;
 
     bool operator==(const WallPiece &other) const = default;
   };
 
+  constexpr int WALL_LAYERS = 4;
+
   using PieceLine = std::array<WallPiece, HEIGHTFIELD_COLUMNS>;
+  using PieceLines = std::array<PieceLine, WALL_LAYERS>;
+
+  bool uniformAlong(const CornerAo &ao)
+  {
+    return ao[0] == ao[1] && ao[2] == ao[3];
+  }
 
   struct TreeBox
   {
@@ -64,13 +83,28 @@ namespace
       const uint32_t base = static_cast<uint32_t>(vertices.size());
       const glm::vec3 winding = glm::cross(positions[2] - positions[0], positions[1] - positions[0]);
       std::vector<uint32_t> &bucket = indices[direction];
+      const bool flip = flipsQuadDiagonal(
+          ChunkVertex::ao(corners[0].textureId),
+          ChunkVertex::ao(corners[1].textureId),
+          ChunkVertex::ao(corners[2].textureId),
+          ChunkVertex::ao(corners[3].textureId));
 
       vertices.insert(vertices.end(), corners.begin(), corners.end());
 
       if (glm::dot(winding, DIRECTION_NORMALS[direction]) > 0.0f)
-        bucket.insert(bucket.end(), {base + 0, base + 2, base + 1, base + 1, base + 2, base + 3});
+      {
+        if (flip)
+          bucket.insert(bucket.end(), {base + 0, base + 2, base + 3, base + 0, base + 3, base + 1});
+        else
+          bucket.insert(bucket.end(), {base + 0, base + 2, base + 1, base + 1, base + 2, base + 3});
+      }
       else
-        bucket.insert(bucket.end(), {base + 0, base + 1, base + 2, base + 1, base + 3, base + 2});
+      {
+        if (flip)
+          bucket.insert(bucket.end(), {base + 0, base + 1, base + 3, base + 0, base + 3, base + 2});
+        else
+          bucket.insert(bucket.end(), {base + 0, base + 1, base + 2, base + 1, base + 3, base + 2});
+      }
 
       for (float height : heights)
       {
@@ -99,18 +133,18 @@ namespace
     }
   };
 
-  void pushTreeBox(MeshBuilder &builder, const TreeBox &box, uint32_t texture, bool withTop)
+  void pushTreeBox(MeshBuilder &builder, const TreeBox &box, uint32_t texture, bool withTop, uint32_t bottomAo, uint32_t topAo)
   {
-    auto vertex = [texture](int x, int z, uint32_t direction, int height)
+    auto vertex = [texture](int x, int z, uint32_t direction, int height, uint32_t ao)
     {
-      return ChunkVertex{ChunkVertex::packBox(static_cast<uint32_t>(x), static_cast<uint32_t>(z), direction), ChunkVertex::packTexture(texture, ChunkVertex::packHeight(static_cast<float>(height)))};
+      return ChunkVertex{ChunkVertex::packBox(static_cast<uint32_t>(x), static_cast<uint32_t>(z), direction), ChunkVertex::withAo(ChunkVertex::packTexture(texture, ChunkVertex::packHeight(static_cast<float>(height))), ao)};
     };
 
     auto side = [&](uint32_t direction, glm::ivec2 a, glm::ivec2 b)
     {
       builder.quad(
           direction,
-          {vertex(a.x, a.y, direction, box.bottom), vertex(b.x, b.y, direction, box.bottom), vertex(a.x, a.y, direction, box.top), vertex(b.x, b.y, direction, box.top)},
+          {vertex(a.x, a.y, direction, box.bottom, bottomAo), vertex(b.x, b.y, direction, box.bottom, bottomAo), vertex(a.x, a.y, direction, box.top, topAo), vertex(b.x, b.y, direction, box.top, topAo)},
           {glm::vec3(a.x, box.bottom, a.y), glm::vec3(b.x, box.bottom, b.y), glm::vec3(a.x, box.top, a.y)},
           {static_cast<float>(box.bottom), static_cast<float>(box.bottom), static_cast<float>(box.top), static_cast<float>(box.top)});
     };
@@ -119,7 +153,7 @@ namespace
     {
       builder.quad(
           POS_Y,
-          {vertex(box.minX, box.minZ, POS_Y, box.top), vertex(box.maxX, box.minZ, POS_Y, box.top), vertex(box.minX, box.maxZ, POS_Y, box.top), vertex(box.maxX, box.maxZ, POS_Y, box.top)},
+          {vertex(box.minX, box.minZ, POS_Y, box.top, AO_OPEN), vertex(box.maxX, box.minZ, POS_Y, box.top, AO_OPEN), vertex(box.minX, box.maxZ, POS_Y, box.top, AO_OPEN), vertex(box.maxX, box.maxZ, POS_Y, box.top, AO_OPEN)},
           {glm::vec3(box.minX, box.top, box.minZ), glm::vec3(box.maxX, box.top, box.minZ), glm::vec3(box.minX, box.top, box.maxZ)},
           {static_cast<float>(box.top), static_cast<float>(box.top), static_cast<float>(box.top), static_cast<float>(box.top)});
     }
@@ -160,6 +194,38 @@ bool isRockyHeightfieldColumn(const HeightfieldCell &cell, int columnX, int colu
   return isRockyColumn(height, drop / width, width);
 }
 
+uint32_t heightfieldTopAoKey(const HeightfieldCell &cell, int columnX, int columnZ)
+{
+  const int height = cell.top(columnX, columnZ);
+  uint32_t key = 0;
+
+  for (int sx = 0; sx < 2; ++sx)
+  {
+    for (int sz = 0; sz < 2; ++sz)
+    {
+      const int dx = sx ? 1 : -1;
+      const int dz = sz ? 1 : -1;
+      const uint32_t ao = voxelAo(cell.top(columnX + dx, columnZ) > height, cell.top(columnX, columnZ + dz) > height, cell.top(columnX + dx, columnZ + dz) > height);
+
+      key |= packAoKeyCorner(ao, sx != 0, sz != 0);
+    }
+  }
+
+  return key;
+}
+
+uint32_t heightfieldWallAo(const HeightfieldCell &cell, glm::ivec2 front, glm::ivec2 lateral, int y, bool bottomVertex)
+{
+  const int width = cell.columnWidth;
+  const int frontTop = cell.top(front.x, front.y);
+  const int lateralTop = cell.top(lateral.x, lateral.y);
+
+  if (bottomVertex)
+    return voxelAo(frontTop > y - width, lateralTop > y, lateralTop > y - width);
+
+  return voxelAo(frontTop > y, lateralTop > y - width, lateralTop > y);
+}
+
 ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::ivec2 origin)
 {
   constexpr int N = HEIGHTFIELD_COLUMNS;
@@ -186,13 +252,21 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
   MeshBuilder builder;
 
-  auto vertex = [widthShift](glm::ivec2 corner, uint32_t direction, uint32_t texture, uint32_t band, int height)
+  auto vertex = [widthShift](glm::ivec2 corner, uint32_t direction, uint32_t texture, uint32_t band, int height, uint32_t ao)
   {
     return ChunkVertex{
         ChunkVertex::packHeightfield(static_cast<uint32_t>(corner.x), static_cast<uint32_t>(corner.y), direction, band, widthShift),
-        ChunkVertex::packTexture(texture, ChunkVertex::packHeight(static_cast<float>(height))),
+        ChunkVertex::withAo(ChunkVertex::packTexture(texture, ChunkVertex::packHeight(static_cast<float>(height))), ao),
     };
   };
+
+  std::array<uint32_t, N * N> topAo{};
+
+  for (int x = 0; x < N; ++x)
+  {
+    for (int z = 0; z < N; ++z)
+      topAo[x * N + z] = heightfieldTopAoKey(cell, x, z);
+  }
 
   std::array<bool, N * N> merged{};
 
@@ -201,9 +275,9 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     return static_cast<uint32_t>(BLOCK_FACE_TEXTURES[isRocky(x, z) ? BLOCK_STONE : BLOCK_GRASS].top);
   };
 
-  auto sameTop = [&](int x, int z, int height, uint32_t texture)
+  auto sameTop = [&](int x, int z, int height, uint32_t texture, uint32_t key)
   {
-    return !merged[x * N + z] && cell.top(x, z) == height && topTexture(x, z) == texture;
+    return !merged[x * N + z] && cell.top(x, z) == height && topTexture(x, z) == texture && topAo[x * N + z] == key;
   };
 
   for (int x = 0; x < N; ++x)
@@ -215,19 +289,22 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
       const int height = cell.top(x, z);
       const uint32_t texture = topTexture(x, z);
+      const uint32_t key = topAo[x * N + z];
+      const bool alongZ = aoKeyCorner(key, false, false) == aoKeyCorner(key, false, true) && aoKeyCorner(key, true, false) == aoKeyCorner(key, true, true);
+      const bool alongX = aoKeyCorner(key, false, false) == aoKeyCorner(key, true, false) && aoKeyCorner(key, false, true) == aoKeyCorner(key, true, true);
       int endZ = z + 1;
 
-      while (endZ < N && sameTop(x, endZ, height, texture))
+      while (alongZ && endZ < N && sameTop(x, endZ, height, texture, key))
         ++endZ;
 
       int endX = x + 1;
 
-      while (endX < N)
+      while (alongX && endX < N)
       {
         bool rowMatches = true;
 
         for (int k = z; k < endZ && rowMatches; ++k)
-          rowMatches = sameTop(endX, k, height, texture);
+          rowMatches = sameTop(endX, k, height, texture, key);
 
         if (!rowMatches)
           break;
@@ -245,34 +322,51 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
       builder.quad(
           POS_Y,
-          {vertex({x, z}, POS_Y, texture, 0, height), vertex({endX, z}, POS_Y, texture, 0, height), vertex({x, endZ}, POS_Y, texture, 0, height), vertex({endX, endZ}, POS_Y, texture, 0, height)},
+          {vertex({x, z}, POS_Y, texture, 0, height, aoKeyCorner(key, false, false)),
+           vertex({endX, z}, POS_Y, texture, 0, height, aoKeyCorner(key, true, false)),
+           vertex({x, endZ}, POS_Y, texture, 0, height, aoKeyCorner(key, false, true)),
+           vertex({endX, endZ}, POS_Y, texture, 0, height, aoKeyCorner(key, true, true))},
           {glm::vec3(x, h, z), glm::vec3(endX, h, z), glm::vec3(x, h, endZ)},
           {h, h, h, h});
     }
   }
 
-  auto pieces = [&](int high, int low, bool highRocky, uint32_t direction, WallPiece &grass, WallPiece &stone)
+  const uint32_t stoneTexture = BLOCK_FACE_TEXTURES[BLOCK_STONE].side;
+  const uint32_t grassTexture = BLOCK_FACE_TEXTURES[BLOCK_GRASS].side;
+  const uint32_t grassBand = BLOCK_FACE_TEXTURES[BLOCK_GRASS].sideBelow + 1u;
+
+  PieceLines lines;
+
+  auto wallPieces = [&](int i, int high, int low, bool highRocky, uint32_t direction, glm::ivec2 front, glm::ivec2 along, bool open)
   {
-    grass = {};
-    stone = {};
+    for (PieceLine &line : lines)
+      line[i] = {};
 
     if (high <= low)
       return;
 
-    const uint32_t stoneTexture = BLOCK_FACE_TEXTURES[BLOCK_STONE].side;
+    const int topBottom = std::max(low, high - width);
+    const int bottomTop = std::min(low + width, topBottom);
 
-    if (highRocky)
+    auto piece = [&](int layer, int bottom, int top, uint32_t texture, uint32_t band)
     {
-      stone = {low, high, direction, stoneTexture, 0};
-      return;
-    }
+      if (top <= bottom)
+        return;
 
-    const int grassBottom = std::max(low, high - width);
+      const CornerAo ao = open ? OPEN_AO
+                               : CornerAo{
+                                     heightfieldWallAo(cell, front, front - along, bottom, true),
+                                     heightfieldWallAo(cell, front, front + along, bottom, true),
+                                     heightfieldWallAo(cell, front, front - along, top, false),
+                                     heightfieldWallAo(cell, front, front + along, top, false),
+                                 };
 
-    grass = {grassBottom, high, direction, BLOCK_FACE_TEXTURES[BLOCK_GRASS].side, BLOCK_FACE_TEXTURES[BLOCK_GRASS].sideBelow + 1u};
+      lines[layer][i] = {bottom, top, direction, texture, band, ao};
+    };
 
-    if (grassBottom > low)
-      stone = {low, grassBottom, direction, stoneTexture, 0};
+    piece(0, topBottom, high, highRocky ? stoneTexture : grassTexture, highRocky ? 0 : grassBand);
+    piece(1, bottomTop, topBottom, stoneTexture, 0);
+    piece(2, low, bottomTop, stoneTexture, 0);
   };
 
   auto pushLine = [&](const PieceLine &line, glm::ivec2 start, glm::ivec2 along)
@@ -284,7 +378,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       const WallPiece &piece = line[i];
       int end = i + 1;
 
-      while (end < N && line[end] == piece)
+      while (uniformAlong(piece.ao) && end < N && line[end] == piece)
         ++end;
 
       if (piece.top > piece.bottom)
@@ -296,7 +390,10 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
         builder.quad(
             piece.direction,
-            {vertex(a, piece.direction, piece.texture, piece.band, piece.bottom), vertex(b, piece.direction, piece.texture, piece.band, piece.bottom), vertex(a, piece.direction, piece.texture, piece.band, piece.top), vertex(b, piece.direction, piece.texture, piece.band, piece.top)},
+            {vertex(a, piece.direction, piece.texture, piece.band, piece.bottom, piece.ao[0]),
+             vertex(b, piece.direction, piece.texture, piece.band, piece.bottom, piece.ao[1]),
+             vertex(a, piece.direction, piece.texture, piece.band, piece.top, piece.ao[2]),
+             vertex(b, piece.direction, piece.texture, piece.band, piece.top, piece.ao[3])},
             {glm::vec3(a.x * width, bottom, a.y * width), glm::vec3(b.x * width, bottom, b.y * width), glm::vec3(a.x * width, top, a.y * width)},
             {bottom, bottom, top, top});
       }
@@ -305,36 +402,37 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     }
   };
 
-  PieceLine grassLine;
-  PieceLine stoneLine;
+  auto pushLines = [&](glm::ivec2 start, glm::ivec2 along)
+  {
+    for (const PieceLine &line : lines)
+      pushLine(line, start, along);
+  };
 
-  auto stepPieces = [&](glm::ivec2 first, glm::ivec2 second, uint32_t towardSecond, uint32_t towardFirst, int i)
+  auto stepPieces = [&](glm::ivec2 first, glm::ivec2 second, uint32_t towardSecond, uint32_t towardFirst, glm::ivec2 along, int i)
   {
     const int firstTop = cell.top(first.x, first.y);
     const int secondTop = cell.top(second.x, second.y);
 
     if (firstTop > secondTop)
-      pieces(firstTop, secondTop, isRocky(first.x, first.y), towardSecond, grassLine[i], stoneLine[i]);
+      wallPieces(i, firstTop, secondTop, isRocky(first.x, first.y), towardSecond, second, along, false);
     else
-      pieces(secondTop, firstTop, isRocky(second.x, second.y), towardFirst, grassLine[i], stoneLine[i]);
+      wallPieces(i, secondTop, firstTop, isRocky(second.x, second.y), towardFirst, first, along, false);
   };
 
   for (int x = 1; x < N; ++x)
   {
     for (int z = 0; z < N; ++z)
-      stepPieces({x - 1, z}, {x, z}, POS_X, NEG_X, z);
+      stepPieces({x - 1, z}, {x, z}, POS_X, NEG_X, {0, 1}, z);
 
-    pushLine(grassLine, {x, 0}, {0, 1});
-    pushLine(stoneLine, {x, 0}, {0, 1});
+    pushLines({x, 0}, {0, 1});
   }
 
   for (int z = 1; z < N; ++z)
   {
     for (int x = 0; x < N; ++x)
-      stepPieces({x, z - 1}, {x, z}, POS_Z, NEG_Z, x);
+      stepPieces({x, z - 1}, {x, z}, POS_Z, NEG_Z, {1, 0}, x);
 
-    pushLine(grassLine, {0, z}, {1, 0});
-    pushLine(stoneLine, {0, z}, {1, 0});
+    pushLines({0, z}, {1, 0});
   }
 
   auto skirt = [&](glm::ivec2 firstInside, glm::ivec2 outsideOffset, glm::ivec2 along, glm::ivec2 start, uint32_t direction)
@@ -354,12 +452,24 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     for (int i = 0; i < N; ++i)
     {
       const glm::ivec2 inside = firstInside + along * i;
+      const glm::ivec2 outside = inside + outsideOffset;
+      const int high = cell.top(inside.x, inside.y);
+      const int visibleBottom = std::clamp(cell.top(outside.x, outside.y), bottom, high);
+      const bool insideRocky = isRocky(inside.x, inside.y);
 
-      pieces(cell.top(inside.x, inside.y), bottom, isRocky(inside.x, inside.y), direction, grassLine[i], stoneLine[i]);
+      if (visibleBottom >= high)
+      {
+        wallPieces(i, high, bottom, insideRocky, direction, outside, along, true);
+        continue;
+      }
+
+      wallPieces(i, high, visibleBottom, insideRocky, direction, outside, along, false);
+
+      if (visibleBottom > bottom)
+        lines[WALL_LAYERS - 1][i] = {bottom, visibleBottom, direction, stoneTexture, 0, OPEN_AO};
     }
 
-    pushLine(grassLine, start, along);
-    pushLine(stoneLine, start, along);
+    pushLines(start, along);
   };
 
   skirt({0, 0}, {-1, 0}, {0, 1}, {0, 0}, NEG_X);
@@ -397,9 +507,9 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       TreeBox trunk{localX, localZ, localX + 1, localZ + 1, tree.y + lift, canopyBottom};
 
       if (clampBox(leaves, size))
-        pushTreeBox(builder, leaves, leafTexture, true);
+        pushTreeBox(builder, leaves, leafTexture, true, LEAF_UNDERSIDE_AO, AO_OPEN);
       if (clampBox(trunk, size))
-        pushTreeBox(builder, trunk, trunkTexture, false);
+        pushTreeBox(builder, trunk, trunkTexture, false, TREE_GROUND_AO, TREE_CANOPY_SHADE_AO);
 
       continue;
     }
@@ -427,7 +537,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
   for (auto &[key, box] : clusters)
   {
     if (clampBox(box, size))
-      pushTreeBox(builder, box, leafTexture, true);
+      pushTreeBox(builder, box, leafTexture, true, TREE_GROUND_AO, AO_OPEN);
   }
 
   ChunkMesh mesh = builder.finish();

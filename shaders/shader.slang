@@ -12,24 +12,49 @@ struct ChunkVSInput {
     [[vk::location(3)]] float dither;
 };
 
+static const uint SHADOW_CASCADE_COUNT = 4;
+
 struct UniformBuffer {
     float4x4 view;
     float4x4 proj;
+    float4x4 skyMatrix;
+    float4x4 shadowMatrices[SHADOW_CASCADE_COUNT];
+    float4 cascadeSplits;
+    float4 cascadeTexelSizes;
     float3 cameraPosition;
     float deltaTime;
+    float3 cameraForward;
+    float shadowDistance;
     float3 fogColor;
     float fogStart;
+    float3 zenithColor;
     float fogEnd;
+    float3 lightDirection;
     float detailFadeStart;
+    float3 lightColor;
     float detailFadeEnd;
+    float3 skyAmbient;
+    float starVisibility;
+    float3 groundAmbient;
+    float starRotation;
+    float3 sunDirection;
+    float shadowsEnabled;
+    float3 moonDirection;
+    uint cutoutTextureMask;
+    float3 sunColor;
+    float padding;
 };
-ConstantBuffer<UniformBuffer> ubo;
+
+[[vk::binding(0, 0)]] ConstantBuffer<UniformBuffer> ubo;
+[[vk::binding(1, 0)]] uniform Sampler2D textures[4096];
+[[vk::binding(2, 0)]] Sampler2DArrayShadow shadowMap;
 
 struct VSOutput {
     float4 pos : SV_Position;
     float2 fragTexCoord;
-    float4 color;
     float3 worldPos;
+    float3 normal;
+    float ao;
     nointerpolation float3 faceNormal;
     float bandY;
     nointerpolation uint32_t textureId;
@@ -39,15 +64,24 @@ struct VSOutput {
     nointerpolation float dither;
 };
 
+struct ShadowVSOutput {
+    float4 pos : SV_Position;
+    float2 fragTexCoord;
+    float3 worldPos;
+    nointerpolation uint32_t textureId;
+    nointerpolation float dither;
+};
+
+struct SkyVSOutput {
+    float4 pos : SV_Position;
+    float2 ndc;
+};
+
 struct PushConstants {
     float4x4 model;
 };
 [[vk::push_constant]]
 PushConstants push;
-
-uniform Sampler2D textures[4096];
-
-static float3 sunDir = normalize(float3(0.5, 1.0, 0.3));
 
 static const float VOXEL_SIZE = 10.0;
 static const uint SMOOTH_NORMAL_BIT = 1u << 18;
@@ -58,6 +92,13 @@ static const float NORMAL_MAX = 62.0;
 static const float BAND_EPSILON = 0.001;
 static const uint TEXTURE_MASK = 0xffff;
 static const uint BAND_TEXTURE_SHIFT = 16;
+static const uint BAND_TEXTURE_MASK = 0xff;
+static const uint HEIGHT_MASK = 0x3fff;
+static const uint AO_SHIFT = 30;
+static const uint AO_MASK = 3;
+static const float AO_LEVEL_MAX = 3.0;
+static const float AO_MIN_LIGHT = 0.25;
+static const float AO_CURVE = 1.5;
 static const float MAX_MIP_LEVEL = 16.0;
 static const uint HEIGHTFIELD_FACE = 6;
 static const uint BOX_FACE = 7;
@@ -72,18 +113,30 @@ static const uint BOX_X_MASK = 1023;
 static const uint BOX_DIRECTION_SHIFT = 10;
 static const uint BOX_Z_SHIFT = 18;
 static const uint DIRECTION_MASK = 7;
-static const float HEIGHT_SCALE = 64.0;
+static const float HEIGHT_SCALE = 16.0;
 static const float HEIGHT_OFFSET = 256.0;
 static const float JITTER_NUDGE = 0.05;
 static const float JITTER_BRIGHTNESS = 0.08;
 static const float JITTER_HUE = 0.03;
-
-float faceLight(float3 normal) {
-    return max(dot(normal, sunDir), 0.2);
-}
+static const float SHADOW_MAP_RESOLUTION = 2048.0;
+static const float SHADOW_NORMAL_OFFSET_TEXELS = 1.5;
+static const float SHADOW_CASCADE_BLEND = 0.1;
+static const float SHADOW_FADE = 0.15;
+static const float SHADOW_ALPHA_MIP_DISTANCE = 800.0;
+static const uint CUTOUT_MASK_BITS = 32;
+static const float SUN_DISC_INNER = 0.99970;
+static const float SUN_DISC_OUTER = 0.99955;
+static const float MOON_DISC_INNER = 0.99980;
+static const float MOON_DISC_OUTER = 0.99968;
+static const float3 MOON_COLOR = float3(0.82, 0.86, 0.95);
+static const float SUN_GLOW_POWER = 48.0;
+static const float SUN_GLOW_STRENGTH = 0.35;
+static const float STAR_GRID = 200.0;
+static const uint STAR_DENSITY = 10;
+static const float STAR_SIZE = 0.0012;
 
 float unpackHeight(uint textureId) {
-    return float(textureId >> BAND_TEXTURE_SHIFT) / HEIGHT_SCALE - HEIGHT_OFFSET;
+    return float((textureId >> BAND_TEXTURE_SHIFT) & HEIGHT_MASK) / HEIGHT_SCALE - HEIGHT_OFFSET;
 }
 
 uint hashCell(int3 cell) {
@@ -107,21 +160,30 @@ static const float3 faceNormals[6] = {
     float3(0, 0, -1),
 };
 
-[shader("vertex")]
-VSOutput vertMain(ChunkVSInput input) {
-    VSOutput output;
+struct ChunkSurface {
+    float3 worldPos;
+    float3 normal;
+    uint uvFace;
+    uint band;
+    float bandY;
+    float bandStep;
+    float jitterSize;
+    float ao;
+};
+
+ChunkSurface decodeChunk(ChunkVSInput input) {
+    ChunkSurface surface;
 
     uint data = input.data;
     uint face = (data >> FACE_SHIFT) & 7;
     float scale = input.originScale.w;
     float step = scale / VOXEL_SIZE;
-    float3 worldPos;
-    float3 normal;
-    uint uvFace;
-    uint band = 0;
-    float bandY = 0.0;
-    float bandStep = step;
-    float jitterSize = step;
+
+    surface.band = 0;
+    surface.bandY = 0.0;
+    surface.bandStep = step;
+    surface.jitterSize = step;
+    surface.ao = float((input.textureId >> AO_SHIFT) & AO_MASK) / AO_LEVEL_MAX;
 
     if (face == HEIGHTFIELD_FACE) {
         uint direction = (data >> HEIGHTFIELD_DIRECTION_SHIFT) & DIRECTION_MASK;
@@ -129,64 +191,144 @@ VSOutput vertMain(ChunkVSInput input) {
         float2 corner = float2(data & HEIGHTFIELD_X_MASK, (data >> HEIGHTFIELD_Z_SHIFT) & HEIGHTFIELD_X_MASK);
         float height = unpackHeight(input.textureId);
 
-        worldPos = float3(input.originScale.x + corner.x * width * VOXEL_SIZE, height * VOXEL_SIZE, input.originScale.z + corner.y * width * VOXEL_SIZE);
-        normal = faceNormals[direction];
-        uvFace = direction;
-        band = (data >> HEIGHTFIELD_BAND_SHIFT) & HEIGHTFIELD_BAND_MASK;
-        bandY = height / width;
-        bandStep = width;
-        jitterSize = width;
+        surface.worldPos = float3(input.originScale.x + corner.x * width * VOXEL_SIZE, height * VOXEL_SIZE, input.originScale.z + corner.y * width * VOXEL_SIZE);
+        surface.normal = faceNormals[direction];
+        surface.uvFace = direction;
+        surface.band = (data >> HEIGHTFIELD_BAND_SHIFT) & HEIGHTFIELD_BAND_MASK;
+        surface.bandY = height / width;
+        surface.bandStep = width;
+        surface.jitterSize = width;
     } else if (face == BOX_FACE) {
         uint direction = (data >> BOX_DIRECTION_SHIFT) & DIRECTION_MASK;
         float2 corner = float2(data & BOX_X_MASK, (data >> BOX_Z_SHIFT) & BOX_X_MASK);
 
-        worldPos = float3(input.originScale.x + corner.x * VOXEL_SIZE, unpackHeight(input.textureId) * VOXEL_SIZE, input.originScale.z + corner.y * VOXEL_SIZE);
-        normal = faceNormals[direction];
-        uvFace = direction;
-        jitterSize = step * 0.5;
+        surface.worldPos = float3(input.originScale.x + corner.x * VOXEL_SIZE, unpackHeight(input.textureId) * VOXEL_SIZE, input.originScale.z + corner.y * VOXEL_SIZE);
+        surface.normal = faceNormals[direction];
+        surface.uvFace = direction;
+        surface.jitterSize = step * 0.5;
     } else {
         float3 local = float3(data & 31, (data >> 5) & 31, (data >> 10) & 31);
 
-        normal = faceNormals[face];
+        surface.normal = faceNormals[face];
 
         if ((data & SMOOTH_NORMAL_BIT) != 0) {
             float nx = float((data >> NORMAL_X_SHIFT) & NORMAL_MASK) / NORMAL_MAX * 2.0 - 1.0;
             float nz = float((data >> NORMAL_Z_SHIFT) & NORMAL_MASK) / NORMAL_MAX * 2.0 - 1.0;
-            normal = normalize(float3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.0)), nz));
+            surface.normal = normalize(float3(nx, sqrt(max(1.0 - nx * nx - nz * nz, 0.0)), nz));
         }
 
-        worldPos = input.originScale.xyz + local * scale;
-        uvFace = face;
-        bandY = local.y;
+        surface.worldPos = input.originScale.xyz + local * scale;
+        surface.uvFace = face;
+        surface.bandY = local.y;
 
         if (step > 1.0 && face != 2 && face != 3)
-            band = input.textureId >> BAND_TEXTURE_SHIFT;
+            surface.band = (input.textureId >> BAND_TEXTURE_SHIFT) & BAND_TEXTURE_MASK;
     }
 
+    return surface;
+}
+
+float2 faceUv(float3 worldPos, uint uvFace) {
     float3 voxel = worldPos / VOXEL_SIZE;
-    float2 uv;
 
     if (uvFace == 0)
-        uv = float2(-voxel.z, -voxel.y);
-    else if (uvFace == 1)
-        uv = float2(voxel.z, -voxel.y);
-    else if (uvFace == 4)
-        uv = float2(voxel.x, -voxel.y);
-    else if (uvFace == 5)
-        uv = float2(-voxel.x, -voxel.y);
-    else
-        uv = voxel.xz;
+        return float2(-voxel.z, -voxel.y);
+    if (uvFace == 1)
+        return float2(voxel.z, -voxel.y);
+    if (uvFace == 4)
+        return float2(voxel.x, -voxel.y);
+    if (uvFace == 5)
+        return float2(-voxel.x, -voxel.y);
 
-    output.pos = mul(ubo.proj, mul(ubo.view, float4(worldPos, 1)));
-    output.worldPos = worldPos;
-    output.fragTexCoord = uv;
-    output.color = faceLight(normal);
-    output.faceNormal = faceNormals[uvFace];
-    output.bandY = bandY;
+    return voxel.xz;
+}
+
+bool ditherVisible(float2 pixel, float dither) {
+    float noise = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    return dither >= 0.0 ? noise < dither : noise >= dither + 1.0;
+}
+
+float detailFadeAt(float3 worldPos) {
+    float distance = length(worldPos.xz - ubo.cameraPosition.xz);
+    return smoothstep(ubo.detailFadeStart, ubo.detailFadeEnd, distance);
+}
+
+float sampleCascade(uint cascade, float3 position) {
+    float4 lightPos = mul(ubo.shadowMatrices[cascade], float4(position, 1.0));
+    float2 uv = lightPos.xy * 0.5 + 0.5;
+
+    if (any(uv < 0.0) || any(uv > 1.0) || lightPos.z > 1.0)
+        return 1.0;
+
+    float texel = 1.0 / SHADOW_MAP_RESOLUTION;
+    float sum = 0.0;
+
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++)
+            sum += shadowMap.SampleCmpLevelZero(float3(uv + float2(x, y) * texel, float(cascade)), lightPos.z);
+    }
+
+    return sum / 9.0;
+}
+
+float shadowFactor(float3 worldPos, float3 faceNormal) {
+    if (ubo.shadowsEnabled == 0.0)
+        return 1.0;
+
+    float viewDepth = dot(worldPos - ubo.cameraPosition, ubo.cameraForward);
+
+    if (viewDepth >= ubo.shadowDistance)
+        return 1.0;
+
+    uint cascade = 0;
+
+    while (cascade < SHADOW_CASCADE_COUNT - 1 && viewDepth > ubo.cascadeSplits[cascade])
+        cascade++;
+
+    float shadow = sampleCascade(cascade, worldPos + faceNormal * ubo.cascadeTexelSizes[cascade] * SHADOW_NORMAL_OFFSET_TEXELS);
+    float splitFar = ubo.cascadeSplits[cascade];
+    float splitNear = cascade == 0 ? 0.0 : ubo.cascadeSplits[cascade - 1];
+    float blendStart = lerp(splitNear, splitFar, 1.0 - SHADOW_CASCADE_BLEND);
+
+    if (cascade < SHADOW_CASCADE_COUNT - 1 && viewDepth > blendStart) {
+        uint next = cascade + 1;
+        float nextShadow = sampleCascade(next, worldPos + faceNormal * ubo.cascadeTexelSizes[next] * SHADOW_NORMAL_OFFSET_TEXELS);
+        shadow = lerp(shadow, nextShadow, smoothstep(blendStart, splitFar, viewDepth));
+    }
+
+    return lerp(shadow, 1.0, smoothstep(ubo.shadowDistance * (1.0 - SHADOW_FADE), ubo.shadowDistance, viewDepth));
+}
+
+float3 lighting(float3 worldPos, float3 normal, float3 faceNormal, float ao) {
+    float3 n = normalize(normal);
+    float direct = max(dot(n, ubo.lightDirection), 0.0);
+
+    if (direct > 0.0 && dot(faceNormal, ubo.lightDirection) > 0.0)
+        direct *= shadowFactor(worldPos, faceNormal);
+    else
+        direct = 0.0;
+
+    float3 ambient = lerp(ubo.groundAmbient, ubo.skyAmbient, n.y * 0.5 + 0.5) * lerp(AO_MIN_LIGHT, 1.0, pow(saturate(ao), AO_CURVE));
+
+    return ubo.lightColor * direct + ambient;
+}
+
+[shader("vertex")]
+VSOutput vertMain(ChunkVSInput input) {
+    VSOutput output;
+    ChunkSurface surface = decodeChunk(input);
+
+    output.pos = mul(ubo.proj, mul(ubo.view, float4(surface.worldPos, 1)));
+    output.worldPos = surface.worldPos;
+    output.fragTexCoord = faceUv(surface.worldPos, surface.uvFace);
+    output.normal = surface.normal;
+    output.ao = surface.ao;
+    output.faceNormal = faceNormals[surface.uvFace];
+    output.bandY = surface.bandY;
     output.textureId = input.textureId;
-    output.band = band;
-    output.step = bandStep;
-    output.jitterSize = jitterSize;
+    output.band = surface.band;
+    output.step = surface.bandStep;
+    output.jitterSize = surface.jitterSize;
     output.dither = input.dither;
 
     return output;
@@ -201,7 +343,8 @@ VSOutput entityVertMain(VSInput input) {
     output.pos = mul(ubo.proj, mul(ubo.view, worldPos));
     output.worldPos = worldPos.xyz;
     output.fragTexCoord = input.inTexCoord;
-    output.color = faceLight(input.normal);
+    output.normal = input.normal;
+    output.ao = 1.0;
     output.textureId = input.textureId;
     output.faceNormal = input.normal;
     output.bandY = 0.0;
@@ -215,10 +358,7 @@ VSOutput entityVertMain(VSInput input) {
 
 [shader("fragment")]
 float4 fragMain(VSOutput vertIn) : SV_Target {
-    float noise = frac(52.9829189 * frac(dot(vertIn.pos.xy, float2(0.06711056, 0.00583715))));
-    bool ditherVisible = vertIn.dither >= 0.0 ? noise < vertIn.dither : noise >= vertIn.dither + 1.0;
-
-    if (!ditherVisible)
+    if (!ditherVisible(vertIn.pos.xy, vertIn.dither))
         discard;
 
     uint textureId = vertIn.textureId & TEXTURE_MASK;
@@ -242,7 +382,7 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
     if (texel.a < 0.5)
         discard;
 
-    float4 color = texel * vertIn.color;
+    float4 color = float4(texel.rgb * lighting(vertIn.worldPos, vertIn.normal, vertIn.faceNormal, vertIn.ao), texel.a);
 
     if (vertIn.jitterSize > 1.0 && detailFade > 0.0) {
         int3 cell = int3(floor((vertIn.worldPos / VOXEL_SIZE - vertIn.faceNormal * JITTER_NUDGE) / vertIn.jitterSize));
@@ -256,4 +396,92 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
     float fog = smoothstep(ubo.fogStart, ubo.fogEnd, distance);
 
     return float4(lerp(color.rgb, ubo.fogColor, fog), color.a);
+}
+
+[shader("vertex")]
+ShadowVSOutput shadowVertMain(ChunkVSInput input) {
+    ShadowVSOutput output;
+    ChunkSurface surface = decodeChunk(input);
+
+    output.pos = mul(push.model, float4(surface.worldPos, 1));
+    output.worldPos = surface.worldPos;
+    output.fragTexCoord = faceUv(surface.worldPos, surface.uvFace);
+    output.textureId = input.textureId & TEXTURE_MASK;
+    output.dither = input.dither;
+
+    return output;
+}
+
+[shader("fragment")]
+void shadowFragMain(ShadowVSOutput vertIn) {
+    if (!ditherVisible(vertIn.pos.xy, vertIn.dither))
+        discard;
+
+    uint textureId = vertIn.textureId;
+
+    if (textureId >= CUTOUT_MASK_BITS || ((ubo.cutoutTextureMask >> textureId) & 1u) == 0)
+        return;
+
+    Sampler2D tex = textures[NonUniformResourceIndex(textureId)];
+    float distance = length(vertIn.worldPos.xz - ubo.cameraPosition.xz);
+    float mip = max(log2(max(distance, 1.0) / SHADOW_ALPHA_MIP_DISTANCE), 0.0);
+    float alpha = lerp(tex.SampleLevel(vertIn.fragTexCoord, mip).a, tex.SampleLevel(vertIn.fragTexCoord, MAX_MIP_LEVEL).a, detailFadeAt(vertIn.worldPos));
+
+    if (alpha < 0.5)
+        discard;
+}
+
+float3 rotateStars(float3 direction, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+
+    return float3(direction.x * c - direction.y * s, direction.x * s + direction.y * c, direction.z);
+}
+
+float stars(float3 direction) {
+    float3 rotated = rotateStars(direction, -ubo.starRotation);
+    int3 cell = int3(floor(rotated * STAR_GRID));
+    uint hash = hashCell(cell);
+
+    if ((hash & 1023u) >= STAR_DENSITY)
+        return 0.0;
+
+    float3 jitter = float3((hash >> 10) & 255u, (hash >> 18) & 255u, (hash >> 4) & 63u) / float3(255.0, 255.0, 63.0) * 0.6 + 0.2;
+    float3 star = normalize((float3(cell) + jitter) / STAR_GRID);
+    float brightness = 0.4 + 0.6 * float((hash >> 26) & 63u) / 63.0;
+
+    return smoothstep(STAR_SIZE, 0.0, length(rotated - star)) * brightness;
+}
+
+[shader("vertex")]
+SkyVSOutput skyVertMain(uint vertexId : SV_VertexID) {
+    SkyVSOutput output;
+    float2 ndc = float2(float((vertexId << 1) & 2), float(vertexId & 2)) * 2.0 - 1.0;
+
+    output.pos = float4(ndc, 0.0, 1.0);
+    output.ndc = ndc;
+
+    return output;
+}
+
+[shader("fragment")]
+float4 skyFragMain(SkyVSOutput vertIn) : SV_Target {
+    float4 point = mul(ubo.skyMatrix, float4(vertIn.ndc, 1.0, 1.0));
+    float3 direction = normalize(point.xyz / point.w);
+    float up = direction.y;
+    float3 color = lerp(ubo.fogColor, ubo.zenithColor, sqrt(saturate(up)));
+
+    float sunAbove = smoothstep(-0.05, 0.02, ubo.sunDirection.y);
+    float sunAmount = max(dot(direction, ubo.sunDirection), 0.0);
+    color += ubo.sunColor * pow(sunAmount, SUN_GLOW_POWER) * SUN_GLOW_STRENGTH * sunAbove;
+    color = lerp(color, saturate(ubo.sunColor * 1.3), smoothstep(SUN_DISC_OUTER, SUN_DISC_INNER, sunAmount) * sunAbove);
+
+    float moonAbove = smoothstep(-0.05, 0.02, ubo.moonDirection.y);
+    float moonDisc = smoothstep(MOON_DISC_OUTER, MOON_DISC_INNER, dot(direction, ubo.moonDirection)) * moonAbove;
+    color = lerp(color, max(color, MOON_COLOR * lerp(0.35, 1.0, ubo.starVisibility)), moonDisc);
+
+    if (ubo.starVisibility > 0.0)
+        color += stars(direction) * ubo.starVisibility * saturate(up * 6.0) * (1.0 - moonDisc);
+
+    return float4(color, 1.0);
 }

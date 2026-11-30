@@ -36,6 +36,7 @@ struct Decoded
   uint32_t band;
   int width;
   float height;
+  uint32_t ao;
 };
 
 Decoded decode(const ChunkVertex &vertex)
@@ -43,7 +44,7 @@ Decoded decode(const ChunkVertex &vertex)
   const uint32_t data = vertex.data;
   const uint32_t face = (data >> ChunkVertex::FACE_SHIFT) & ChunkVertex::FACE_MASK;
   const uint32_t texture = vertex.textureId & ChunkVertex::TEXTURE_MASK;
-  const float height = ChunkVertex::unpackHeight(vertex.textureId >> ChunkVertex::BAND_TEXTURE_SHIFT);
+  const float height = ChunkVertex::unpackHeight(ChunkVertex::packedHeight(vertex.textureId));
 
   if (face == ChunkVertex::BOX_FACE)
   {
@@ -56,6 +57,7 @@ Decoded decode(const ChunkVertex &vertex)
         0,
         1,
         height,
+        ChunkVertex::ao(vertex.textureId),
     };
   }
 
@@ -68,6 +70,7 @@ Decoded decode(const ChunkVertex &vertex)
       (data >> ChunkVertex::HEIGHTFIELD_BAND_SHIFT) & ChunkVertex::HEIGHTFIELD_BAND_MASK,
       1 << (data >> ChunkVertex::HEIGHTFIELD_WIDTH_SHIFT),
       height,
+      ChunkVertex::ao(vertex.textureId),
   };
 }
 
@@ -244,24 +247,33 @@ TEST_CASE("a one-block step is a dirt-banded grass wall and a two-block cliff is
   {
     CAPTURE(blocks);
     ChunkMesh mesh = generateHeightfieldMesh(makeCell(step, [width, blocks](int x, int) { return x >= 16 ? 40 + blocks * width : 40; }), step, glm::ivec2(0));
-    int inner = 0;
+    std::vector<Quad> inner;
 
     for (const Quad &wall : walls(mesh))
     {
       if (wall.minCorner().x != 16 || wall.maxCorner().x != 16)
         continue;
 
-      ++inner;
+      inner.push_back(wall);
       CHECK(wall.first().direction == 1);
       CHECK(wall.minCorner().y == 0);
       CHECK(wall.maxCorner().y == HEIGHTFIELD_COLUMNS);
-      CHECK(wall.top() == 40.0f + blocks * width);
-      CHECK(wall.bottom() == 40.0f);
+      CHECK(wall.top() - wall.bottom() == static_cast<float>(width));
       CHECK(wall.first().texture == (blocks == 1 ? GRASS_SIDE : STONE_SIDE));
       CHECK(wall.first().band == (blocks == 1 ? DIRT_BAND : 0u));
+
+      for (const Decoded &corner : wall.corners)
+        CHECK(corner.ao == (corner.height == 40.0f ? 1u : ChunkVertex::AO_OPEN));
     }
 
-    CHECK(inner == 1);
+    REQUIRE(inner.size() == static_cast<size_t>(blocks));
+    std::sort(inner.begin(), inner.end(), [](const Quad &a, const Quad &b)
+              { return a.bottom() < b.bottom(); });
+    CHECK(inner.front().bottom() == 40.0f);
+    CHECK(inner.back().top() == 40.0f + blocks * width);
+
+    for (size_t i = 1; i < inner.size(); ++i)
+      CHECK(inner[i].bottom() == inner[i - 1].top());
   }
 }
 

@@ -24,6 +24,10 @@ struct ChunkVertex
   static constexpr uint32_t NORMAL_MAX = 62;
   static constexpr uint32_t TEXTURE_MASK = 0xffffu;
   static constexpr uint32_t BAND_TEXTURE_SHIFT = 16;
+  static constexpr uint32_t BAND_TEXTURE_MASK = 0xffu;
+  static constexpr uint32_t AO_SHIFT = 30;
+  static constexpr uint32_t AO_MASK = 3;
+  static constexpr uint32_t AO_OPEN = 3;
 
   static constexpr uint32_t FACE_SHIFT = 15;
   static constexpr uint32_t FACE_MASK = 7;
@@ -39,9 +43,9 @@ struct ChunkVertex
   static constexpr uint32_t BOX_DIRECTION_SHIFT = 10;
   static constexpr uint32_t BOX_Z_SHIFT = 18;
   static constexpr uint32_t DIRECTION_MASK = 7;
-  static constexpr float HEIGHT_SCALE = 64.0f;
+  static constexpr float HEIGHT_SCALE = 16.0f;
   static constexpr float HEIGHT_OFFSET = 256.0f;
-  static constexpr uint32_t HEIGHT_MAX = 0xffffu;
+  static constexpr uint32_t HEIGHT_MAX = 0x3fffu;
 
   static constexpr uint32_t pack(uint32_t x, uint32_t y, uint32_t z, uint32_t face)
   {
@@ -83,9 +87,35 @@ struct ChunkVertex
   {
     return texture | (bandTexture << BAND_TEXTURE_SHIFT);
   }
+
+  static constexpr uint32_t withAo(uint32_t textureId, uint32_t ao)
+  {
+    return (textureId & ~(AO_MASK << AO_SHIFT)) | (ao << AO_SHIFT);
+  }
+
+  static constexpr uint32_t texture(uint32_t textureId)
+  {
+    return textureId & TEXTURE_MASK;
+  }
+
+  static constexpr uint32_t bandTexture(uint32_t textureId)
+  {
+    return (textureId >> BAND_TEXTURE_SHIFT) & BAND_TEXTURE_MASK;
+  }
+
+  static constexpr uint32_t packedHeight(uint32_t textureId)
+  {
+    return (textureId >> BAND_TEXTURE_SHIFT) & HEIGHT_MAX;
+  }
+
+  static constexpr uint32_t ao(uint32_t textureId)
+  {
+    return (textureId >> AO_SHIFT) & AO_MASK;
+  }
 };
 
 static_assert(sizeof(ChunkVertex) == 8);
+static_assert((ChunkVertex::HEIGHT_MAX << ChunkVertex::BAND_TEXTURE_SHIFT) < (1u << ChunkVertex::AO_SHIFT));
 
 struct ChunkInstance
 {

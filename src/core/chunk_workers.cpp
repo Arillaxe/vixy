@@ -3,12 +3,12 @@
 
 namespace
 {
-  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY)
+  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY, const Chunk *above, const Chunk *below)
   {
     ChunkBorders borders{};
 
-    const int above = (chunkY + 1) * CHUNK_SIZE;
-    const int below = chunkY * CHUNK_SIZE - 1;
+    const int aboveY = (chunkY + 1) * CHUNK_SIZE;
+    const int belowY = chunkY * CHUNK_SIZE - 1;
 
     for (int x = 0; x < CHUNK_SIZE; x++)
     {
@@ -17,10 +17,35 @@ namespace
         const int height = heightmap.at(x, z);
         const uint16_t bit = static_cast<uint16_t>(1u << z);
 
-        if (above <= height)
+        if (aboveY <= height)
           borders.faces[FACE_POS_Y][x] |= bit;
-        if (below <= height)
+        if (belowY <= height)
           borders.faces[FACE_NEG_Y][x] |= bit;
+      }
+    }
+
+    for (int x = -1; x <= CHUNK_SIZE; x++)
+    {
+      for (int z = -1; z <= CHUNK_SIZE; z++)
+      {
+        const bool inside = x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE;
+        const int height = heightmap.at(x, z);
+
+        for (int y = -1; y <= CHUNK_SIZE; y++)
+        {
+          const bool vertical = y < 0 || y >= CHUNK_SIZE;
+
+          if (inside && !vertical)
+            continue;
+
+          const Chunk *neighbor = !inside ? nullptr : y < 0 ? below
+                                                            : above;
+          const bool occluded = neighbor ? neighbor->voxels[x * CHUNK_SIZE * CHUNK_SIZE + (y < 0 ? CHUNK_SIZE - 1 : 0) * CHUNK_SIZE + z].type != BLOCK_AIR
+                                         : chunkY * CHUNK_SIZE + y <= height;
+
+          if (occluded)
+            borders.setOccluder(x, y, z);
+        }
       }
     }
 
@@ -44,14 +69,33 @@ namespace
     std::vector<int> chunkYs = generator.getRenderChunksYs(heightmap, trees, step);
     const Heightmap *smoothHeights = cell.level <= LOD_SMOOTH_NORMAL_MAX_LEVEL ? &heightmap : nullptr;
 
-    std::vector<CoarseChunkMesh> meshes;
-    meshes.reserve(chunkYs.size());
+    std::vector<Chunk> chunks;
+    chunks.reserve(chunkYs.size());
 
     for (int y : chunkYs)
     {
-      Chunk chunk = generator.generateChunk(cell.x, y, cell.z, heightmap, step);
-      placeTrees(chunk, trees, step);
-      meshes.push_back({y, meshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y), smoothHeights)});
+      chunks.push_back(generator.generateChunk(cell.x, y, cell.z, heightmap, step));
+      placeTrees(chunks.back(), trees, step);
+    }
+
+    auto chunkAt = [&](int y) -> const Chunk *
+    {
+      for (const Chunk &chunk : chunks)
+      {
+        if (chunk.pos.y == y)
+          return &chunk;
+      }
+
+      return nullptr;
+    };
+
+    std::vector<CoarseChunkMesh> meshes;
+    meshes.reserve(chunks.size());
+
+    for (Chunk &chunk : chunks)
+    {
+      const int y = chunk.pos.y;
+      meshes.push_back({y, meshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y, chunkAt(y + 1), chunkAt(y - 1)), smoothHeights)});
     }
 
     return meshes;
