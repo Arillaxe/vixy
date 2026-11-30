@@ -6,14 +6,15 @@
 #include <core/block.hpp>
 #include <core/chunk_mesh.hpp>
 #include <core/raycast.hpp>
-#include <core/heightfield_mesh.hpp>
 #include <algorithm>
 
 namespace
 {
   constexpr auto UPLOAD_FLUSH_INTERVAL = std::chrono::milliseconds(16);
   constexpr auto UPDATE_BUDGET = std::chrono::milliseconds(25);
-  constexpr auto COLUMN_BUDGET = std::chrono::milliseconds(15);
+  constexpr double COLUMN_BUDGET_MILLIS = 15.0;
+  constexpr double COLUMN_COST_SMOOTHING = 0.2;
+  constexpr size_t JOBS_PER_WORKER = 48;
   constexpr float CHUNK_WORLD_SIZE = CHUNK_SIZE * VOXEL_SIZE;
 
   constexpr std::array<glm::ivec2, 4> COLUMN_NEIGHBOR_OFFSETS = {{
@@ -32,28 +33,11 @@ namespace
       {0, 0, -1},
   }};
 
-  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY)
+  unsigned getWorkerCount()
   {
-    ChunkBorders borders{};
+    const unsigned hardwareThreads = std::thread::hardware_concurrency();
 
-    const int above = (chunkY + 1) * CHUNK_SIZE;
-    const int below = chunkY * CHUNK_SIZE - 1;
-
-    for (int x = 0; x < CHUNK_SIZE; x++)
-    {
-      for (int z = 0; z < CHUNK_SIZE; z++)
-      {
-        const int height = heightmap.at(x, z);
-        const uint16_t bit = static_cast<uint16_t>(1u << z);
-
-        if (above <= height)
-          borders.faces[FACE_POS_Y][x] |= bit;
-        if (below <= height)
-          borders.faces[FACE_NEG_Y][x] |= bit;
-      }
-    }
-
-    return borders;
+    return hardwareThreads > 3 ? hardwareThreads - 2 : 1;
   }
 } // namespace
 
@@ -61,6 +45,7 @@ ChunkSystem::ChunkSystem(GpuResource &resource, glm::vec3 initialViewerPosition,
     : gpuResource(resource),
       world(w),
       chunkMeshGenerator(w),
+      workers(w.getGenerator(), getWorkerCount()),
       meshQueue(mQueue),
       freeQueue(fQueue),
       viewerPosition(initialViewerPosition),
@@ -78,6 +63,8 @@ void ChunkSystem::run()
     error = std::current_exception();
     failed.store(true, std::memory_order_release);
   }
+
+  workers.stop();
 }
 
 void ChunkSystem::rethrowIfFailed()
@@ -275,6 +262,190 @@ void ChunkSystem::update()
   const glm::vec2 viewer{position.x / CHUNK_WORLD_SIZE, position.z / CHUNK_WORLD_SIZE};
 
   const auto desiredCells = lodQuadtree.update(viewer);
+  const auto deadline = std::chrono::steady_clock::now() + UPDATE_BUDGET;
+
+  ChunkWorkerResults results = workers.takeResults();
+
+  for (auto &result : results.cells)
+    readyResults.push_back(std::move(result));
+
+  integrateMeshResults(results.meshes);
+
+  const std::vector<glm::ivec2> newColumns = integrateResults(desiredCells, viewer, deadline);
+
+  if (!newColumns.empty())
+  {
+    const auto meshStart = std::chrono::steady_clock::now();
+
+    remeshColumns(newColumns);
+
+    for (const auto &column : newColumns)
+      finishColumnIfMeshed(column);
+
+    const double millis = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - meshStart).count();
+    columnMeshMillis += (millis / static_cast<double>(newColumns.size()) - columnMeshMillis) * COLUMN_COST_SMOOTHING;
+  }
+
+  unloadStaleCells(desiredCells);
+  requestMissingCells(desiredCells, viewer);
+  workers.submitMeshes(std::move(meshRequests));
+  meshRequests.clear();
+  flushUploads();
+
+  std::lock_guard lock(statsMutex);
+  meshMemoryStats = meshAllocator.getStats();
+}
+
+std::vector<glm::ivec2> ChunkSystem::integrateResults(const std::unordered_set<LodCell> &desiredCells, const glm::vec2 &viewer, std::chrono::steady_clock::time_point deadline)
+{
+  std::stable_sort(readyResults.begin(), readyResults.end(), [&viewer](const ChunkJobResult &a, const ChunkJobResult &b)
+                   {
+                     if ((a.cell.level == 0) != (b.cell.level == 0))
+                       return a.cell.level == 0;
+                     return lodCellDistance(a.cell, viewer) < lodCellDistance(b.cell, viewer); });
+
+  const size_t maxColumns = static_cast<size_t>(std::max(1.0, COLUMN_BUDGET_MILLIS / std::max(columnMeshMillis, 0.01)));
+  std::vector<glm::ivec2> newColumns;
+  std::vector<ChunkJobResult> kept;
+  bool uploadFailed = false;
+
+  for (auto &result : readyResults)
+  {
+    const LodCell cell = result.cell;
+
+    if (!desiredCells.contains(cell) || isCellPresent(cell))
+    {
+      inFlightCells.erase(cell);
+      continue;
+    }
+
+    const bool isColumn = cell.level == 0;
+    const bool deferred = isColumn ? newColumns.size() >= maxColumns
+                                   : uploadFailed || allocationFailed || std::chrono::steady_clock::now() >= deadline;
+
+    if (deferred)
+    {
+      kept.push_back(std::move(result));
+      continue;
+    }
+
+    processEdits();
+
+    if (isColumn)
+    {
+      world.insertColumn(std::move(std::get<GeneratedColumn>(result.data)));
+      meshingColumns.insert({cell.x, cell.z});
+      newColumns.push_back({cell.x, cell.z});
+      inFlightCells.erase(cell);
+      continue;
+    }
+
+    if (!uploadCoarseCell(cell, std::get<std::vector<CoarseChunkMesh>>(result.data)))
+    {
+      uploadFailed = true;
+      kept.push_back(std::move(result));
+      continue;
+    }
+
+    loadedCells.insert(cell);
+    inFlightCells.erase(cell);
+
+    if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
+      flushUploads();
+  }
+
+  readyResults = std::move(kept);
+  return newColumns;
+}
+
+void ChunkSystem::integrateMeshResults(std::vector<MeshJobResult> &results)
+{
+  bool uploadFailed = false;
+
+  for (auto &result : results)
+  {
+    processEdits();
+
+    auto it = pendingMeshes.find(result.pos);
+
+    if (it == pendingMeshes.end() || it->second != result.revision)
+      continue;
+
+    Chunk *chunk = world.getChunk(result.pos.x, result.pos.y, result.pos.z);
+
+    if (chunk && (uploadFailed || allocationFailed || !uploadMesh(makeChunkMeshKey(result.pos, 0), result.mesh, result.fade)))
+    {
+      uploadFailed = true;
+      deferRemesh(result.pos, result.fade);
+    }
+    else if (chunk)
+    {
+      chunk->isMeshed = true;
+      deferredRemeshes.erase(result.pos);
+    }
+
+    cancelMeshRequest(result.pos);
+
+    if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
+      flushUploads();
+  }
+}
+
+bool ChunkSystem::isCellPresent(const LodCell &cell) const
+{
+  return loadedCells.contains(cell) || (cell.level == 0 && world.hasColumn(cell.x, cell.z));
+}
+
+void ChunkSystem::requestMesh(const Chunk &chunk, bool fade)
+{
+  const uint64_t revision = ++nextMeshRevision;
+
+  if (pendingMeshes.insert_or_assign(chunk.pos, revision).second)
+    pendingColumnMeshes[{chunk.pos.x, chunk.pos.z}]++;
+
+  meshRequests.push_back({
+      .revision = revision,
+      .fade = fade,
+      .chunk = chunk,
+      .borders = chunkMeshGenerator.getWorldBorders(chunk),
+  });
+}
+
+void ChunkSystem::cancelMeshRequest(const glm::ivec3 &pos)
+{
+  if (!pendingMeshes.erase(pos))
+    return;
+
+  const glm::ivec2 column{pos.x, pos.z};
+  auto it = pendingColumnMeshes.find(column);
+
+  if (it != pendingColumnMeshes.end() && --it->second <= 0)
+  {
+    pendingColumnMeshes.erase(it);
+    finishColumnIfMeshed(column);
+  }
+}
+
+void ChunkSystem::finishColumnIfMeshed(const glm::ivec2 &column)
+{
+  if (pendingColumnMeshes.contains(column) || !meshingColumns.erase(column))
+    return;
+
+  loadedCells.insert(LodCell{column.x, column.y, 0});
+}
+
+void ChunkSystem::requestMissingCells(const std::unordered_set<LodCell> &desiredCells, const glm::vec2 &viewer)
+{
+  for (const auto &cell : workers.cancelPending())
+    inFlightCells.erase(cell);
+
+  const size_t capacity = JOBS_PER_WORKER * workers.getThreadCount();
+  const size_t blockedUploads = static_cast<size_t>(std::count_if(readyResults.begin(), readyResults.end(), [](const ChunkJobResult &result)
+                                                                  { return result.cell.level != 0; }));
+  const size_t columnBusy = inFlightCells.size() - std::min(inFlightCells.size(), blockedUploads);
+
+  if (columnBusy >= capacity)
+    return;
 
   std::unordered_map<LodCell, std::vector<LodCell>> staleByRoot;
 
@@ -304,60 +475,46 @@ void ChunkSystem::update()
 
   for (const auto &cell : desiredCells)
   {
-    if (loadedCells.contains(cell))
+    if (isCellPresent(cell) || inFlightCells.contains(cell))
       continue;
 
     const int priority = cell.level == 0 ? 0 : replacesStale(cell) ? 1 : 2;
     missing.push_back({priority, lodCellDistance(cell, viewer), cell});
   }
 
-  std::sort(missing.begin(), missing.end(), [](const MissingCell &a, const MissingCell &b)
-            {
-              if (a.priority != b.priority)
-                return a.priority < b.priority;
-              return a.distance < b.distance; });
-
-  const auto start = std::chrono::steady_clock::now();
-  const auto columnDeadline = start + COLUMN_BUDGET;
-  const auto deadline = start + UPDATE_BUDGET;
-  std::vector<glm::ivec2> newColumns;
-
-  for (const auto &entry : missing)
+  const size_t columnSlots = capacity - columnBusy;
+  size_t coarseSlots = capacity - std::min(capacity, inFlightCells.size());
+  auto byPriority = [](const MissingCell &a, const MissingCell &b)
   {
-    const auto now = std::chrono::steady_clock::now();
+    if (a.priority != b.priority)
+      return a.priority < b.priority;
+    return a.distance < b.distance;
+  };
 
-    if (now >= deadline || allocationFailed)
-      break;
+  const size_t count = std::min(missing.size(), columnSlots);
 
-    if (entry.cell.level == 0 && now >= columnDeadline)
-      continue;
+  std::partial_sort(missing.begin(), missing.begin() + static_cast<std::ptrdiff_t>(count), missing.end(), byPriority);
 
-    processEdits();
+  std::vector<LodCell> requests;
+  requests.reserve(count);
 
-    const LodCell &cell = entry.cell;
+  for (size_t i = 0; i < count; i++)
+  {
+    const LodCell &cell = missing[i].cell;
 
-    if (cell.level == 0)
+    if (cell.level != 0)
     {
-      world.loadColumn(cell.x, cell.z);
-      newColumns.push_back({cell.x, cell.z});
-    }
-    else if (!loadCoarseCell(cell))
-    {
-      break;
+      if (coarseSlots == 0)
+        break;
+
+      coarseSlots--;
     }
 
-    loadedCells.insert(cell);
-
-    if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
-      flushUploads();
+    requests.push_back(cell);
+    inFlightCells.insert(cell);
   }
 
-  remeshColumns(newColumns);
-  unloadStaleCells(desiredCells);
-  flushUploads();
-
-  std::lock_guard lock(statsMutex);
-  meshMemoryStats = meshAllocator.getStats();
+  workers.submit(requests);
 }
 
 void ChunkSystem::remeshColumns(const std::vector<glm::ivec2> &newColumns)
@@ -370,7 +527,7 @@ void ChunkSystem::remeshColumns(const std::vector<glm::ivec2> &newColumns)
     {
       const glm::ivec2 neighbor = column + offset;
 
-      if (loadedCells.contains(LodCell{neighbor.x, neighbor.y, 0}))
+      if (world.hasColumn(neighbor.x, neighbor.y))
         dirtyColumns.insert(neighbor);
     }
   }
@@ -380,15 +537,26 @@ void ChunkSystem::remeshColumns(const std::vector<glm::ivec2> &newColumns)
     processEdits();
 
     for (auto *chunk : world.getColumnChunks(column.x, column.y))
-      remeshChunk(*chunk, true);
-
-    if (std::chrono::steady_clock::now() - lastFlush >= UPLOAD_FLUSH_INTERVAL)
-      flushUploads();
+      requestMesh(*chunk, true);
   }
 }
 
 void ChunkSystem::unloadStaleCells(const std::unordered_set<LodCell> &desiredCells)
 {
+  std::vector<glm::ivec2> abandoned;
+
+  for (const auto &column : meshingColumns)
+  {
+    if (!desiredCells.contains(LodCell{column.x, column.y, 0}))
+      abandoned.push_back(column);
+  }
+
+  for (const auto &column : abandoned)
+  {
+    meshingColumns.erase(column);
+    unloadCell(LodCell{column.x, column.y, 0});
+  }
+
   std::unordered_map<LodCell, std::vector<LodCell>> pendingByRoot;
   std::vector<LodCell> stale;
 
@@ -419,38 +587,22 @@ void ChunkSystem::unloadStaleCells(const std::unordered_set<LodCell> &desiredCel
   }
 }
 
-bool ChunkSystem::loadCoarseCell(const LodCell &cell)
+bool ChunkSystem::uploadCoarseCell(const LodCell &cell, const std::vector<CoarseChunkMesh> &meshes)
 {
-  ChunkGenerator &generator = world.getGenerator();
-  const int step = cell.size();
+  std::vector<int> chunkYs;
+  chunkYs.reserve(meshes.size());
 
-  if (cell.level >= LOD_HEIGHTFIELD_MIN_LEVEL)
+  for (const auto &[y, mesh] : meshes)
   {
-    if (!uploadMesh({cell.x, 0, cell.z, cell.level}, generateHeightfieldMesh(generator.getCoarseSurface(cell.x, cell.z, step), step, glm::ivec2(cell.x, cell.z) * (CHUNK_SIZE * step)), true))
-      return false;
-
-    coarseChunkYs.insert_or_assign(cell, std::vector<int>{0});
-    return true;
-  }
-
-  Heightmap heightmap = generator.getCoarseHeightmap(cell.x, cell.z, step);
-  std::vector<Tree> trees = generator.getCoarseTrees(cell.x, cell.z, step);
-  std::vector<int> chunkYs = generator.getRenderChunksYs(heightmap, trees, step);
-  const Heightmap *smoothHeights = cell.level <= LOD_SMOOTH_NORMAL_MAX_LEVEL ? &heightmap : nullptr;
-
-  for (size_t i = 0; i < chunkYs.size(); i++)
-  {
-    const int y = chunkYs[i];
-    Chunk chunk = generator.generateChunk(cell.x, y, cell.z, heightmap, step);
-    placeTrees(chunk, trees, step);
-
-    if (!uploadMesh({cell.x, y, cell.z, cell.level}, chunkMeshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y), smoothHeights), true))
+    if (!uploadMesh({cell.x, y, cell.z, cell.level}, mesh, true))
     {
-      for (size_t j = 0; j < i; j++)
-        unloadMesh({cell.x, chunkYs[j], cell.z, cell.level}, false);
+      for (int uploadedY : chunkYs)
+        unloadMesh({cell.x, uploadedY, cell.z, cell.level}, false);
 
       return false;
     }
+
+    chunkYs.push_back(y);
   }
 
   coarseChunkYs.insert_or_assign(cell, std::move(chunkYs));
@@ -464,19 +616,23 @@ void ChunkSystem::unloadCell(const LodCell &cell)
     std::vector<ChunkMeshKey> keys;
 
     for (auto *chunk : world.getColumnChunks(cell.x, cell.z))
+    {
       keys.push_back(makeChunkMeshKey(chunk->pos, 0));
+      cancelMeshRequest(chunk->pos);
+      deferredRemeshes.erase(chunk->pos);
+    }
 
     world.unloadColumn(cell.x, cell.z);
 
     for (const auto &offset : COLUMN_NEIGHBOR_OFFSETS)
     {
-      const LodCell neighbor{cell.x + offset.x, cell.z + offset.y, 0};
+      const glm::ivec2 neighbor{cell.x + offset.x, cell.z + offset.y};
 
-      if (!loadedCells.contains(neighbor))
+      if (!world.hasColumn(neighbor.x, neighbor.y))
         continue;
 
-      for (auto *chunk : world.getColumnChunks(neighbor.x, neighbor.z))
-        remeshChunk(*chunk, true);
+      for (auto *chunk : world.getColumnChunks(neighbor.x, neighbor.y))
+        requestMesh(*chunk, true);
     }
 
     for (const auto &key : keys)
@@ -504,6 +660,8 @@ void ChunkSystem::unloadMesh(const ChunkMeshKey &key, bool fade)
 
 void ChunkSystem::remeshChunk(Chunk &chunk, bool fade)
 {
+  cancelMeshRequest(chunk.pos);
+
   if (allocationFailed || !uploadMesh(makeChunkMeshKey(chunk.pos, 0), chunkMeshGenerator.getChunkMesh(chunk), fade))
   {
     deferRemesh(chunk.pos, fade);

@@ -327,7 +327,7 @@ ChunkGenerator::ChunkGenerator(uint32_t seed) : perlin(seed), gullySeed(seed), t
 {
 }
 
-double ChunkGenerator::ridgedNoise(double x, double z, int octaves)
+double ChunkGenerator::ridgedNoise(double x, double z, int octaves) const
 {
   double sum = 0.0;
   double amplitudeSum = 0.0;
@@ -351,7 +351,7 @@ double ChunkGenerator::ridgedNoise(double x, double z, int octaves)
   return sum / amplitudeSum;
 }
 
-double ChunkGenerator::baseHeight(int x, int z)
+double ChunkGenerator::baseHeight(int x, int z) const
 {
   double warpX = perlin.normalizedOctave2D(
       x * WARP_FREQUENCY + WARP_X_OFFSET_X,
@@ -397,7 +397,7 @@ double ChunkGenerator::baseHeight(int x, int z)
          ridges * mountainMask * RIDGE_AMPLITUDE;
 }
 
-double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient)
+double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient) const
 {
   double slope = std::sqrt(gradient.x * gradient.x + gradient.z * gradient.z);
   double height = base;
@@ -452,12 +452,12 @@ double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &
   return height;
 }
 
-int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &gradient)
+int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &gradient) const
 {
   return std::clamp(static_cast<int>(std::floor(surfaceHeight(x, z, base, gradient))), 1, MAX_WORLD_HEIGHT - 2);
 }
 
-double ChunkGenerator::forestCover(int x, int z)
+double ChunkGenerator::forestCover(int x, int z) const
 {
   const double forest = perlin.normalizedOctave2D(
       x * FOREST_FREQUENCY + FOREST_OFFSET,
@@ -467,7 +467,7 @@ double ChunkGenerator::forestCover(int x, int z)
   return smoothstep(FOREST_EDGE_LOW, FOREST_EDGE_HIGH, forest);
 }
 
-ChunkGenerator::Gradient ChunkGenerator::latticeGradient(int latticeX, int latticeZ)
+ChunkGenerator::Gradient ChunkGenerator::latticeGradient(int latticeX, int latticeZ) const
 {
   int worldX = latticeX * GRADIENT_SPACING;
   int worldZ = latticeZ * GRADIENT_SPACING;
@@ -497,7 +497,7 @@ ChunkGenerator::Gradient ChunkGenerator::interpolateGradient(
   return {nearX + (farX - nearX) * tz, nearZ + (farZ - nearZ) * tz};
 }
 
-int ChunkGenerator::getWorldHeight(int x, int z)
+int ChunkGenerator::getWorldHeight(int x, int z) const
 {
   int latticeX = floorDiv(x, GRADIENT_SPACING);
   int latticeZ = floorDiv(z, GRADIENT_SPACING);
@@ -513,7 +513,7 @@ int ChunkGenerator::getWorldHeight(int x, int z)
   return finishHeight(x, z, baseHeight(x, z), gradient);
 }
 
-Heightmap ChunkGenerator::getHeightmap(int x, int z)
+Heightmap ChunkGenerator::getHeightmap(int x, int z) const
 {
   constexpr int GRADIENT_LATTICE_SIZE = (CHUNK_SIZE + 1) / GRADIENT_SPACING + 3;
   constexpr int BASE_LATTICE_SIZE = GRADIENT_LATTICE_SIZE + 2;
@@ -587,7 +587,7 @@ Heightmap ChunkGenerator::getHeightmap(int x, int z)
   return heightmap;
 }
 
-Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step)
+Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step) const
 {
   assert(step >= 2);
 
@@ -629,7 +629,7 @@ Heightmap ChunkGenerator::getCoarseHeightmap(int cellX, int cellZ, int step)
   return heightmap;
 }
 
-CoarseSurface ChunkGenerator::getCoarseSurface(int cellX, int cellZ, int step)
+CoarseSurface ChunkGenerator::getCoarseSurface(int cellX, int cellZ, int step) const
 {
   assert(step >= 2);
 
@@ -675,7 +675,7 @@ CoarseSurface ChunkGenerator::getCoarseSurface(int cellX, int cellZ, int step)
   return surface;
 }
 
-std::array<int, 5> ChunkGenerator::getSiteHeights(int x, int z)
+std::array<int, 5> ChunkGenerator::getSiteHeights(int x, int z) const
 {
   const int firstLatticeX = floorDiv(x - 1, GRADIENT_SPACING);
   const int firstLatticeZ = floorDiv(z - 1, GRADIENT_SPACING);
@@ -707,7 +707,7 @@ std::array<int, 5> ChunkGenerator::getSiteHeights(int x, int z)
   return {height(x, z), height(x - 1, z), height(x + 1, z), height(x, z - 1), height(x, z + 1)};
 }
 
-std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ)
+std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ) const
 {
   const uint32_t placement = hashCell(cellX, cellZ, treeSeed);
   const uint32_t shape = hashCell(cellX, cellZ, treeSeed + 1);
@@ -737,7 +737,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ)
   };
 }
 
-std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size)
+std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size) const
 {
   const int lowX = minX - TREE_CANOPY_RADIUS;
   const int lowZ = minZ - TREE_CANOPY_RADIUS;
@@ -767,12 +767,12 @@ std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size)
   return trees;
 }
 
-std::vector<Tree> ChunkGenerator::getTrees(int chunkX, int chunkZ)
+std::vector<Tree> ChunkGenerator::getTrees(int chunkX, int chunkZ) const
 {
   return collectTrees(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, CHUNK_SIZE);
 }
 
-std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step)
+std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step) const
 {
   if (step > TREE_MAX_COARSE_STEP)
     return {};
@@ -782,7 +782,7 @@ std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step)
   return collectTrees(cellX * size, cellZ * size, size);
 }
 
-std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees, int step)
+std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees, int step) const
 {
   int lowest = heightmap.at(0, 0);
   int highest = lowest;
@@ -816,7 +816,7 @@ std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, c
   return chunkYs;
 }
 
-Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const Heightmap &heightmap, int step)
+Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const Heightmap &heightmap, int step) const
 {
   Chunk chunk;
 

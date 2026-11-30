@@ -49,7 +49,7 @@ glm::vec3 smoothTerrainNormal(const Heightmap &heights, int cornerX, int cornerZ
   return glm::normalize(glm::vec3(-gradient.x, 1.0f, -gradient.y));
 }
 
-ChunkMeshGenerator::ChunkMeshGenerator(World &w) : world(w) {}
+ChunkMeshGenerator::ChunkMeshGenerator(World &w) : world(&w) {}
 
 BinaryGrids ChunkMeshGenerator::getBinaryGrids(Chunk &chunk, uint32_t material)
 {
@@ -104,6 +104,7 @@ void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const ChunkBorders &bo
 
 ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
 {
+  assert(world);
   ChunkBorders borders{};
 
   constexpr uint16_t fullRow = 0xffff;
@@ -113,7 +114,7 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
   {
     const glm::ivec3 neighborPos = pos + offset;
 
-    if (Chunk *neighbor = world.getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
+    if (Chunk *neighbor = world->getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
     {
       for (int i = 0; i < CHUNK_SIZE; i++)
       {
@@ -124,7 +125,7 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
         }
       }
     }
-    else if (world.isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
+    else if (world->isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
     {
       borders.faces[face].fill(fullRow);
     }

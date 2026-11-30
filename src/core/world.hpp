@@ -13,6 +13,15 @@ struct Column
   int minSurfaceChunkY;
 };
 
+struct GeneratedColumn
+{
+  glm::ivec2 pos;
+  std::vector<Chunk> chunks;
+  int minSurfaceChunkY;
+};
+
+GeneratedColumn generateColumn(const ChunkGenerator &generator, int x, int z);
+
 class World
 {
 private:
@@ -24,9 +33,11 @@ private:
 public:
   World(uint32_t seed);
   std::unordered_map<glm::ivec3, Chunk> &getChunks() { return chunks; }
-  ChunkGenerator &getGenerator() { return chunkGenerator; }
+  const ChunkGenerator &getGenerator() const { return chunkGenerator; }
 
+  bool hasColumn(int x, int z) const { return columns.contains({x, z}); }
   void loadColumn(int x, int z);
+  void insertColumn(GeneratedColumn &&generated);
   void unloadColumn(int x, int z);
   bool isImplicitSolid(int x, int y, int z) const;
   bool isSolid(int x, int y, int z) const;

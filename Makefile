@@ -51,7 +51,7 @@ RELEASE_OBJS := $(foreach s,$(SRCS),$(call obj_of,$s,$(RELEASE_DIR)))
 # sources they exercise, so they need neither a window nor a GPU.
 TEST_TARGET    := tests.exe
 TEST_SRCS      := $(wildcard tests/*.cpp)
-TEST_CORE_SRCS := src/core/arena_allocator.cpp src/core/world.cpp src/core/chunk_generator.cpp src/core/chunk_mesh_generator.cpp src/core/lod.cpp src/core/mipmap.cpp src/core/heightfield_mesh.cpp
+TEST_CORE_SRCS := src/core/arena_allocator.cpp src/core/world.cpp src/core/chunk_generator.cpp src/core/chunk_mesh_generator.cpp src/core/lod.cpp src/core/mipmap.cpp src/core/heightfield_mesh.cpp src/core/chunk_workers.cpp
 test_obj_of     = $(DEBUG_DIR)/tests.$(notdir $(basename $1)).o
 TEST_OBJS      := $(foreach s,$(TEST_SRCS),$(call test_obj_of,$s)) $(foreach s,$(TEST_CORE_SRCS),$(call obj_of,$s,$(DEBUG_DIR)))
 
