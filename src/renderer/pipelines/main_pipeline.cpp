@@ -7,34 +7,12 @@
 #include <array>
 #include <vector>
 
-MainPipeline::MainPipeline(GpuContext &context, GpuSwapchain &swapchain, GpuResource &resource)
-    : GpuPipeline(context, swapchain, resource, "slang.spv")
+namespace
 {
-  initialize();
-  entityPipeline = createEntityPipeline();
-}
+  constexpr float SHADOW_DEPTH_BIAS_CONSTANT = 1.0f;
+  constexpr float SHADOW_DEPTH_BIAS_SLOPE = 1.75f;
 
-vk::raii::PipelineLayout MainPipeline::createPipelineLayout()
-{
-  vk::PushConstantRange pushRange{
-      .stageFlags = vk::ShaderStageFlagBits::eVertex,
-      .offset = 0,
-      .size = sizeof(PushConstants),
-  };
-
-  vk::PipelineLayoutCreateInfo pipelineLayoutInfo{
-      .setLayoutCount = 1,
-      .pSetLayouts = &*descriptorSetLayout,
-      .pushConstantRangeCount = 1,
-      .pPushConstantRanges = &pushRange,
-  };
-
-  return vk::raii::PipelineLayout(gpuContext.getDevice(), pipelineLayoutInfo);
-}
-
-vk::raii::Pipeline MainPipeline::createPipeline()
-{
-  std::array<vk::VertexInputBindingDescription, 2> bindings{{
+  constexpr std::array<vk::VertexInputBindingDescription, 2> CHUNK_BINDINGS{{
       {
           .binding = 0,
           .stride = sizeof(ChunkVertex),
@@ -47,7 +25,7 @@ vk::raii::Pipeline MainPipeline::createPipeline()
       },
   }};
 
-  std::array<vk::VertexInputAttributeDescription, 4> attributes{{
+  constexpr std::array<vk::VertexInputAttributeDescription, 4> CHUNK_ATTRIBUTES{{
       {
           .location = 0,
           .binding = 0,
@@ -73,15 +51,72 @@ vk::raii::Pipeline MainPipeline::createPipeline()
           .offset = offsetof(ChunkInstance, dither),
       },
   }};
+} // namespace
 
-  vk::PipelineVertexInputStateCreateInfo vertexInputInfo{
-      .vertexBindingDescriptionCount = static_cast<uint32_t>(bindings.size()),
-      .pVertexBindingDescriptions = bindings.data(),
-      .vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size()),
-      .pVertexAttributeDescriptions = attributes.data(),
+MainPipeline::MainPipeline(GpuContext &context, GpuSwapchain &swapchain, GpuResource &resource, vk::Format shadowDepthFormat)
+    : GpuPipeline(context, swapchain, resource, "slang.spv"),
+      shadowFormat(shadowDepthFormat)
+{
+  initialize();
+  entityPipeline = createEntityPipeline();
+  skyPipeline = createSkyPipeline();
+  shadowPipeline = createShadowPipeline();
+}
+
+vk::PipelineVertexInputStateCreateInfo MainPipeline::chunkVertexInput()
+{
+  return {
+      .vertexBindingDescriptionCount = static_cast<uint32_t>(CHUNK_BINDINGS.size()),
+      .pVertexBindingDescriptions = CHUNK_BINDINGS.data(),
+      .vertexAttributeDescriptionCount = static_cast<uint32_t>(CHUNK_ATTRIBUTES.size()),
+      .pVertexAttributeDescriptions = CHUNK_ATTRIBUTES.data(),
+  };
+}
+
+vk::raii::PipelineLayout MainPipeline::createPipelineLayout()
+{
+  vk::PushConstantRange pushRange{
+      .stageFlags = vk::ShaderStageFlagBits::eVertex,
+      .offset = 0,
+      .size = sizeof(PushConstants),
   };
 
-  return buildPipeline(vertexInputInfo, "vertMain");
+  vk::PipelineLayoutCreateInfo pipelineLayoutInfo{
+      .setLayoutCount = 1,
+      .pSetLayouts = &*descriptorSetLayout,
+      .pushConstantRangeCount = 1,
+      .pPushConstantRanges = &pushRange,
+  };
+
+  return vk::raii::PipelineLayout(gpuContext.getDevice(), pipelineLayoutInfo);
+}
+
+vk::raii::Pipeline MainPipeline::createPipeline()
+{
+  return buildPipeline(chunkVertexInput(), {.vertexEntry = "vertMain", .fragmentEntry = "fragMain"});
+}
+
+vk::raii::Pipeline MainPipeline::createSkyPipeline()
+{
+  vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
+
+  return buildPipeline(vertexInputInfo, {
+                                            .vertexEntry = "skyVertMain",
+                                            .fragmentEntry = "skyFragMain",
+                                            .depthTest = false,
+                                            .depthWrite = false,
+                                            .cullMode = vk::CullModeFlagBits::eNone,
+                                        });
+}
+
+vk::raii::Pipeline MainPipeline::createShadowPipeline()
+{
+  return buildPipeline(chunkVertexInput(), {
+                                               .vertexEntry = "shadowVertMain",
+                                               .fragmentEntry = "shadowFragMain",
+                                               .cullMode = vk::CullModeFlagBits::eNone,
+                                               .shadow = true,
+                                           });
 }
 
 vk::raii::Pipeline MainPipeline::createEntityPipeline()
@@ -126,21 +161,21 @@ vk::raii::Pipeline MainPipeline::createEntityPipeline()
       .pVertexAttributeDescriptions = attributes.data(),
   };
 
-  return buildPipeline(vertexInputInfo, "entityVertMain");
+  return buildPipeline(vertexInputInfo, {.vertexEntry = "entityVertMain", .fragmentEntry = "fragMain"});
 }
 
-vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStateCreateInfo &vertexInputInfo, const char *vertexEntry)
+vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStateCreateInfo &vertexInputInfo, const PipelineVariant &variant)
 {
   vk::PipelineShaderStageCreateInfo vertShaderStageInfo{
       .stage = vk::ShaderStageFlagBits::eVertex,
       .module = shader.getShaderModule(),
-      .pName = vertexEntry,
+      .pName = variant.vertexEntry,
   };
 
   vk::PipelineShaderStageCreateInfo fragShaderStageInfo{
       .stage = vk::ShaderStageFlagBits::eFragment,
       .module = shader.getShaderModule(),
-      .pName = "fragMain",
+      .pName = variant.fragmentEntry,
   };
 
   vk::PipelineShaderStageCreateInfo shaderStages[] = {vertShaderStageInfo, fragShaderStageInfo};
@@ -164,16 +199,19 @@ vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStat
       .depthClampEnable = vk::False,
       .rasterizerDiscardEnable = vk::False,
       .polygonMode = vk::PolygonMode::eFill,
-      .cullMode = vk::CullModeFlagBits::eBack,
+      .cullMode = variant.cullMode,
       .frontFace = vk::FrontFace::eCounterClockwise,
-      .depthBiasEnable = vk::False,
+      .depthBiasEnable = variant.shadow ? vk::True : vk::False,
+      .depthBiasConstantFactor = variant.shadow ? SHADOW_DEPTH_BIAS_CONSTANT : 0.0f,
+      .depthBiasClamp = 0.0f,
+      .depthBiasSlopeFactor = variant.shadow ? SHADOW_DEPTH_BIAS_SLOPE : 0.0f,
       .lineWidth = 1.0f,
   };
 
   vk::PipelineMultisampleStateCreateInfo multisampling{
-      .rasterizationSamples = gpuContext.getMsaaSamples(),
-      .sampleShadingEnable = vk::True,
-      .minSampleShading = 0.2f,
+      .rasterizationSamples = variant.shadow ? vk::SampleCountFlagBits::e1 : gpuContext.getMsaaSamples(),
+      .sampleShadingEnable = variant.shadow ? vk::False : vk::True,
+      .minSampleShading = variant.shadow ? 0.0f : 0.2f,
   };
 
   vk::PipelineColorBlendAttachmentState colorBlendAttachment{
@@ -184,14 +222,14 @@ vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStat
   vk::PipelineColorBlendStateCreateInfo colorBlending{
       .logicOpEnable = vk::False,
       .logicOp = vk::LogicOp::eCopy,
-      .attachmentCount = 1,
-      .pAttachments = &colorBlendAttachment,
+      .attachmentCount = variant.shadow ? 0u : 1u,
+      .pAttachments = variant.shadow ? nullptr : &colorBlendAttachment,
   };
 
   vk::PipelineDepthStencilStateCreateInfo depthStencil{
-      .depthTestEnable = vk::True,
-      .depthWriteEnable = vk::True,
-      .depthCompareOp = vk::CompareOp::eGreater,
+      .depthTestEnable = variant.depthTest ? vk::True : vk::False,
+      .depthWriteEnable = variant.depthWrite ? vk::True : vk::False,
+      .depthCompareOp = variant.shadow ? vk::CompareOp::eLess : vk::CompareOp::eGreater,
       .depthBoundsTestEnable = vk::False,
       .stencilTestEnable = vk::False,
   };
@@ -214,9 +252,9 @@ vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStat
               .layout = pipelineLayout,
               .renderPass = nullptr,
           },
-          {.colorAttachmentCount = 1,
-           .pColorAttachmentFormats = &gpuSwapchain.getSurfaceFormat().format,
-           .depthAttachmentFormat = findDepthFormat()},
+          {.colorAttachmentCount = variant.shadow ? 0u : 1u,
+           .pColorAttachmentFormats = variant.shadow ? nullptr : &gpuSwapchain.getSurfaceFormat().format,
+           .depthAttachmentFormat = variant.shadow ? shadowFormat : findDepthFormat()},
       };
 
   return vk::raii::Pipeline(gpuContext.getDevice(), nullptr, pipelineCreateInfoChain.get<vk::GraphicsPipelineCreateInfo>());
@@ -224,7 +262,7 @@ vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStat
 
 vk::raii::DescriptorSetLayout MainPipeline::createDescriptorSetLayout()
 {
-  std::array<vk::DescriptorSetLayoutBinding, 2> bindings{{
+  std::array<vk::DescriptorSetLayoutBinding, 3> bindings{{
       {
           .binding = 0,
           .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
@@ -237,11 +275,18 @@ vk::raii::DescriptorSetLayout MainPipeline::createDescriptorSetLayout()
           .descriptorCount = MAX_TEXTURES,
           .stageFlags = vk::ShaderStageFlagBits::eFragment,
       },
+      {
+          .binding = 2,
+          .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+          .descriptorCount = 1,
+          .stageFlags = vk::ShaderStageFlagBits::eFragment,
+      },
   }};
 
-  std::array<vk::DescriptorBindingFlags, 2> flags = {{
+  std::array<vk::DescriptorBindingFlags, 3> flags = {{
       {},
       vk::DescriptorBindingFlagBits::ePartiallyBound,
+      {},
   }};
 
   vk::DescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{

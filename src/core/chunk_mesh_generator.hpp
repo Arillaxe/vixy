@@ -34,9 +34,22 @@ enum ChunkFace : uint32_t
 
 using BorderFace = std::array<uint16_t, CHUNK_SIZE>;
 
+constexpr int PADDED_CHUNK_SIZE = CHUNK_SIZE + 2;
+
+using PaddedGrid = std::array<uint32_t, PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE>;
+
+constexpr int paddedIndex(int x, int y)
+{
+  return (x + 1) * PADDED_CHUNK_SIZE + (y + 1);
+}
+
 struct ChunkBorders
 {
   std::array<BorderFace, CHUNK_FACE_COUNT> faces{};
+  PaddedGrid occluders{};
+
+  void setOccluder(int x, int y, int z) { occluders[paddedIndex(x, y)] |= 1u << (z + 1); }
+  bool isOccluder(int x, int y, int z) const { return (occluders[paddedIndex(x, y)] >> (z + 1)) & 1u; }
 };
 
 struct BinaryGrids
@@ -52,8 +65,11 @@ glm::vec3 smoothTerrainNormal(const Heightmap &heights, int cornerX, int cornerZ
 class ChunkMeshGenerator
 {
   World *world = nullptr;
+  PaddedGrid occluders{};
 
   BinaryGrids getBinaryGrids(Chunk &chunk, uint32_t material);
+  void buildOccluders(Chunk &chunk, const ChunkBorders &borders);
+  uint32_t aoKey(Axis axis, bool positive, int slice, int row, int bit) const;
   void applyBorders(BinaryGrids &grids, const ChunkBorders &borders);
   BinaryGrid getAxisFaces(BinaryGrid &material, BinaryGrid &solid, bool positive);
   BinaryGrid swizzleFaces(BinaryGrid &axisFaces);
@@ -68,6 +84,7 @@ class ChunkMeshGenerator
       std::vector<ChunkVertex> &vertices,
       std::vector<uint32_t> &indices,
       uint32_t material,
+      uint32_t aoKey,
       const Heightmap *smoothHeights = nullptr);
   void emitSmoothFaces(
       BinaryGrid &swizzledFaces,

@@ -66,6 +66,11 @@ constexpr bool isTerrainBlock(uint32_t type)
   return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE;
 }
 
+constexpr bool isCutoutTexture(uint32_t texture)
+{
+  return texture == BLOCK_TEXTURE_OAK_LEAVES;
+}
+
 constexpr BlockTexture DEFAULT_MESH_TEXTURE = BLOCK_TEXTURE_GRASS;
 
 #endif // BLOCK_HPP

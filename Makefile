@@ -51,7 +51,7 @@ RELEASE_OBJS := $(foreach s,$(SRCS),$(call obj_of,$s,$(RELEASE_DIR)))
 # sources they exercise, so they need neither a window nor a GPU.
 TEST_TARGET    := tests.exe
 TEST_SRCS      := $(wildcard tests/*.cpp)
-TEST_CORE_SRCS := src/core/arena_allocator.cpp src/core/world.cpp src/core/chunk_generator.cpp src/core/chunk_mesh_generator.cpp src/core/lod.cpp src/core/mipmap.cpp src/core/heightfield_mesh.cpp src/core/chunk_workers.cpp
+TEST_CORE_SRCS := src/core/arena_allocator.cpp src/core/world.cpp src/core/chunk_generator.cpp src/core/chunk_mesh_generator.cpp src/core/lod.cpp src/core/mipmap.cpp src/core/heightfield_mesh.cpp src/core/chunk_workers.cpp src/core/sky.cpp src/core/shadow_cascades.cpp src/core/frustum_culler.cpp
 test_obj_of     = $(DEBUG_DIR)/tests.$(notdir $(basename $1)).o
 TEST_OBJS      := $(foreach s,$(TEST_SRCS),$(call test_obj_of,$s)) $(foreach s,$(TEST_CORE_SRCS),$(call obj_of,$s,$(DEBUG_DIR)))
 
@@ -102,7 +102,7 @@ endef
 $(foreach s,$(TEST_SRCS),$(eval $(call TEST_COMPILE_RULE,$s)))
 
 slang.spv: shaders/shader.slang
-	$(SLANGC) $< -target spirv -profile spirv_1_4 -capability nonuniformqualifier -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry entityVertMain -entry fragMain -o $@
+	$(SLANGC) $< -target spirv -profile spirv_1_4 -capability nonuniformqualifier -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry entityVertMain -entry fragMain -entry shadowVertMain -entry shadowFragMain -entry skyVertMain -entry skyFragMain -o $@
 
 cull.spv: shaders/cull.slang
 	$(SLANGC) $< -target spirv -profile spirv_1_4 -emit-spirv-directly -fvk-use-entrypoint-name -entry cullMain -o $@

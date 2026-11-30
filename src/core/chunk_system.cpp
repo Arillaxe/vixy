@@ -16,21 +16,25 @@ namespace
   constexpr size_t JOBS_PER_WORKER = 48;
   constexpr float CHUNK_WORLD_SIZE = CHUNK_SIZE * VOXEL_SIZE;
 
-  constexpr std::array<glm::ivec2, 4> COLUMN_NEIGHBOR_OFFSETS = {{
+  constexpr std::array<glm::ivec2, 8> COLUMN_NEIGHBOR_OFFSETS = {{
       {1, 0},
       {-1, 0},
       {0, 1},
       {0, -1},
+      {1, 1},
+      {1, -1},
+      {-1, 1},
+      {-1, -1},
   }};
 
-  constexpr std::array<glm::ivec3, 6> NEIGHBOR_OFFSETS = {{
-      {1, 0, 0},
-      {-1, 0, 0},
-      {0, 1, 0},
-      {0, -1, 0},
-      {0, 0, 1},
-      {0, 0, -1},
-  }};
+  bool touchesNeighbor(int local, int offset)
+  {
+    if (offset < 0)
+      return local == 0;
+    if (offset > 0)
+      return local == CHUNK_SIZE - 1;
+    return true;
+  }
 
   unsigned getWorkerCount()
   {
@@ -226,21 +230,27 @@ void ChunkSystem::setVoxel(const glm::ivec3 &voxelPos, BlockType type)
   chunk->getVoxel(localPos.x, localPos.y, localPos.z).type = type;
   chunk->isEdited = true;
 
-  for (const auto &offset : NEIGHBOR_OFFSETS)
+  for (int dx = -1; dx <= 1; dx++)
   {
-    const glm::ivec3 neighborLocal = localPos + offset;
+    for (int dy = -1; dy <= 1; dy++)
+    {
+      for (int dz = -1; dz <= 1; dz++)
+      {
+        const glm::ivec3 offset{dx, dy, dz};
 
-    if (glm::all(glm::greaterThanEqual(neighborLocal, glm::ivec3(0))) &&
-        glm::all(glm::lessThan(neighborLocal, glm::ivec3(CHUNK_SIZE))))
-      continue;
+        if (offset == glm::ivec3(0) || !touchesNeighbor(localPos.x, dx) || !touchesNeighbor(localPos.y, dy) || !touchesNeighbor(localPos.z, dz))
+          continue;
 
-    const glm::ivec3 neighborPos = chunkPos + offset;
+        const glm::ivec3 neighborPos = chunkPos + offset;
+        const bool sharesFace = std::abs(dx) + std::abs(dy) + std::abs(dz) == 1;
 
-    if (type == BLOCK_AIR && world.isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
-      world.ensureChunk(neighborPos.x, neighborPos.y, neighborPos.z)->isEdited = true;
+        if (sharesFace && type == BLOCK_AIR && world.isImplicitSolid(neighborPos.x, neighborPos.y, neighborPos.z))
+          world.ensureChunk(neighborPos.x, neighborPos.y, neighborPos.z)->isEdited = true;
 
-    if (Chunk *neighbor = world.getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
-      remeshChunk(*neighbor, false);
+        if (Chunk *neighbor = world.getChunk(neighborPos.x, neighborPos.y, neighborPos.z))
+          remeshChunk(*neighbor, false);
+      }
+    }
   }
 
   remeshChunk(*chunk, false);

@@ -1,5 +1,6 @@
 static const uint FACE_COUNT = 6;
 static const uint MAX_DRAWS_PER_CHUNK = FACE_COUNT / 2;
+static const float CHUNK_SIZE = 16.0;
 
 struct ChunkCullData {
     float4 originScale;
@@ -27,8 +28,8 @@ struct DrawCommand {
 
 struct CullPushConstants {
     float4 planes[6];
-    float3 cameraPosition;
-    float chunkSize;
+    float3 viewPoint;
+    uint directional;
     uint slotCount;
     uint outputBase;
     uint countIndex;
@@ -60,10 +61,13 @@ bool isVisible(float3 aabbMin, float3 aabbMax) {
 bool isFaceGroupVisible(uint face, float3 aabbMin, float3 aabbMax) {
     uint axis = face / 2;
 
-    if (face % 2 == 0)
-        return push.cameraPosition[axis] > aabbMin[axis];
+    if (push.directional != 0)
+        return face % 2 == 0 ? push.viewPoint[axis] > 0.0 : push.viewPoint[axis] < 0.0;
 
-    return push.cameraPosition[axis] < aabbMax[axis];
+    if (face % 2 == 0)
+        return push.viewPoint[axis] > aabbMin[axis];
+
+    return push.viewPoint[axis] < aabbMax[axis];
 }
 
 [shader("compute")]
@@ -77,7 +81,7 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
     ChunkCullData chunk = chunks[slot];
 
     float3 aabbMin = chunk.originScale.xyz;
-    float3 aabbMax = aabbMin + push.chunkSize * chunk.originScale.w;
+    float3 aabbMax = aabbMin + CHUNK_SIZE * chunk.originScale.w;
     float3 boundsMin = float3(aabbMin.x, chunk.minY, aabbMin.z);
     float3 boundsMax = float3(aabbMax.x, chunk.maxY, aabbMax.z);
 

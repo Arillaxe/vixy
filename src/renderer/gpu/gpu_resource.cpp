@@ -46,7 +46,7 @@ vk::raii::DescriptorPool GpuResource::createDescriptorPool()
       },
       {
           .type = vk::DescriptorType::eCombinedImageSampler,
-          .descriptorCount = MAX_TEXTURES,
+          .descriptorCount = MAX_TEXTURES + 1,
       },
       {
           .type = vk::DescriptorType::eStorageBuffer,

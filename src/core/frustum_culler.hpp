@@ -13,6 +13,7 @@ class FrustumCuller
 {
 public:
   FrustumCuller(const Camera &camera, float aspectRatio);
+  explicit FrustumCuller(const glm::mat4 &viewProjection);
 
   bool isVisible(const glm::ivec3 &chunkPos) const;
   const Plane (&getPlanes() const)[6] { return planes; }

@@ -25,15 +25,16 @@ static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex)
 struct CullPushConstants
 {
   glm::vec4 planes[6];
-  glm::vec3 cameraPosition;
-  float chunkSize;
+  glm::vec3 viewPoint;
+  uint32_t directional;
   uint32_t slotCount;
   uint32_t outputBase;
   uint32_t countIndex;
   uint32_t maxDraws;
 };
 
-static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, cameraPosition) == 96 && offsetof(CullPushConstants, chunkSize) == 108 && offsetof(CullPushConstants, slotCount) == 112);
+static_assert(sizeof(CullPushConstants) == 128 && offsetof(CullPushConstants, viewPoint) == 96 && offsetof(CullPushConstants, directional) == 108 && offsetof(CullPushConstants, slotCount) == 112);
+static_assert(CHUNK_SIZE == 16, "cull.slang hardcodes CHUNK_SIZE");
 
 constexpr uint32_t MAX_DRAWS_PER_CHUNK = CHUNK_FACE_COUNT / 2;
 
