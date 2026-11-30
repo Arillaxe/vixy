@@ -92,6 +92,7 @@ private:
   void integrateMeshResults(std::vector<MeshJobResult> &results);
   bool isCellPresent(const LodCell &cell) const;
   void requestMesh(const Chunk &chunk, bool fade);
+  void submitMeshRequests(const glm::vec2 &viewer);
   void cancelMeshRequest(const glm::ivec3 &pos);
   void finishColumnIfMeshed(const glm::ivec2 &column);
   bool uploadCoarseCell(const LodCell &cell, const std::vector<CoarseChunkMesh> &meshes);

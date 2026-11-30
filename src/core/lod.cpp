@@ -11,6 +11,17 @@ float lodCellDistance(const LodCell &cell, const glm::vec2 &viewer)
   return glm::length(viewer - nearest);
 }
 
+bool lodCellLoadsBefore(const LodCell &a, const LodCell &b, const glm::vec2 &viewer)
+{
+  const float distanceA = lodCellDistance(a, viewer);
+  const float distanceB = lodCellDistance(b, viewer);
+
+  if (distanceA != distanceB)
+    return distanceA < distanceB;
+
+  return a.level < b.level;
+}
+
 bool lodCellsOverlap(const LodCell &a, const LodCell &b)
 {
   const glm::ivec2 aMin = glm::ivec2(a.x, a.z) * a.size();
