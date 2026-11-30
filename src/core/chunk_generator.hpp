@@ -24,21 +24,18 @@ struct Heightmap
 };
 
 constexpr int ROCK_LINE = 130;
-constexpr int SURFACE_MARGIN = 2;
-constexpr int SURFACE_SIZE = CHUNK_SIZE + 1 + 2 * SURFACE_MARGIN;
+constexpr int STEEP_DROP = 2;
+constexpr int HEIGHTFIELD_COLUMNS = 32;
+constexpr int HEIGHTFIELD_SAMPLE_OFFSET = 2;
+constexpr int HEIGHTFIELD_GRID_SIZE = HEIGHTFIELD_COLUMNS + 2;
 
-struct CoarseSurface
+int quantizeColumnTop(int height, int quantum);
+bool isRockyColumn(int coarseHeight, int drop, int step);
+
+constexpr int heightfieldColumnWidth(int step)
 {
-  std::array<float, SURFACE_SIZE * SURFACE_SIZE> heights;
-  std::array<float, SURFACE_SIZE * SURFACE_SIZE> forest;
-
-  static constexpr int index(int cornerX, int cornerZ) { return (cornerX + SURFACE_MARGIN) * SURFACE_SIZE + (cornerZ + SURFACE_MARGIN); }
-
-  float &height(int cornerX, int cornerZ) { return heights[index(cornerX, cornerZ)]; }
-  float height(int cornerX, int cornerZ) const { return heights[index(cornerX, cornerZ)]; }
-  float &forestCover(int cornerX, int cornerZ) { return forest[index(cornerX, cornerZ)]; }
-  float forestCover(int cornerX, int cornerZ) const { return forest[index(cornerX, cornerZ)]; }
-};
+  return CHUNK_SIZE * step / HEIGHTFIELD_COLUMNS;
+}
 
 constexpr int TREE_CELL_SIZE = 7;
 constexpr double TREE_MIN_DENSITY = 0.04;
@@ -62,12 +59,27 @@ struct Tree
   int top() const { return trunkTop() + TREE_CANOPY_RADIUS; }
 };
 
+struct HeightfieldCell
+{
+  int columnWidth = 0;
+  std::vector<int> tops;
+  std::vector<Tree> trees;
+
+  static constexpr int index(int columnX, int columnZ) { return (columnX + 1) * HEIGHTFIELD_GRID_SIZE + (columnZ + 1); }
+
+  int top(int columnX, int columnZ) const { return tops[index(columnX, columnZ)]; }
+};
+
 BlockType getTreeBlock(const Tree &tree, int x, int y, int z);
 void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step = 1);
+
+class HeightSampler;
 
 class ChunkGenerator
 {
 private:
+  friend class HeightSampler;
+
   struct Gradient
   {
     double x;
@@ -91,9 +103,9 @@ private:
   double surfaceHeight(int x, int z, double base, const Gradient &gradient) const;
   int finishHeight(int x, int z, double base, const Gradient &gradient) const;
   double forestCover(int x, int z) const;
-  std::array<int, 5> getSiteHeights(int x, int z) const;
-  std::optional<Tree> getTreeInCell(int cellX, int cellZ) const;
-  std::vector<Tree> collectTrees(int minX, int minZ, int size) const;
+  std::optional<Tree> getTreeInCell(int cellX, int cellZ, HeightSampler &sampler) const;
+  std::vector<Tree> collectTrees(int minX, int minZ, int size, int margin) const;
+  std::vector<Tree> collectTrees(int minX, int minZ, int size, int margin, HeightSampler &sampler) const;
 
 public:
   ChunkGenerator(uint32_t seed);
@@ -101,7 +113,7 @@ public:
   int getWorldHeight(int x, int z) const;
   Heightmap getHeightmap(int x, int z) const;
   Heightmap getCoarseHeightmap(int cellX, int cellZ, int step) const;
-  CoarseSurface getCoarseSurface(int cellX, int cellZ, int step) const;
+  HeightfieldCell getHeightfieldCell(int cellX, int cellZ, int step) const;
   std::vector<Tree> getTrees(int chunkX, int chunkZ) const;
   std::vector<Tree> getCoarseTrees(int cellX, int cellZ, int step) const;
   std::vector<int> getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees = {}, int step = 1) const;

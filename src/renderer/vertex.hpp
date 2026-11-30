@@ -25,15 +25,20 @@ struct ChunkVertex
   static constexpr uint32_t TEXTURE_MASK = 0xffffu;
   static constexpr uint32_t BAND_TEXTURE_SHIFT = 16;
 
+  static constexpr uint32_t FACE_SHIFT = 15;
+  static constexpr uint32_t FACE_MASK = 7;
   static constexpr uint32_t HEIGHTFIELD_FACE = 6;
-  static constexpr uint32_t IMPOSTOR_FACE = 7;
-  static constexpr uint32_t IMPOSTOR_U_BIT = 1u << 5;
-  static constexpr uint32_t IMPOSTOR_V_BIT = 1u << 6;
-  static constexpr uint32_t IMPOSTOR_PLANE_BIT = 1u << 7;
-  static constexpr uint32_t JITTER_X_SHIFT = 18;
-  static constexpr uint32_t JITTER_Z_SHIFT = 24;
-  static constexpr uint32_t JITTER_MAX = 63;
-  static constexpr uint32_t TINT_MAX = 31;
+  static constexpr uint32_t BOX_FACE = 7;
+  static constexpr uint32_t HEIGHTFIELD_X_MASK = 127;
+  static constexpr uint32_t HEIGHTFIELD_Z_SHIFT = 7;
+  static constexpr uint32_t HEIGHTFIELD_DIRECTION_SHIFT = 18;
+  static constexpr uint32_t HEIGHTFIELD_BAND_SHIFT = 21;
+  static constexpr uint32_t HEIGHTFIELD_BAND_MASK = 255;
+  static constexpr uint32_t HEIGHTFIELD_WIDTH_SHIFT = 29;
+  static constexpr uint32_t BOX_X_MASK = 1023;
+  static constexpr uint32_t BOX_DIRECTION_SHIFT = 10;
+  static constexpr uint32_t BOX_Z_SHIFT = 18;
+  static constexpr uint32_t DIRECTION_MASK = 7;
   static constexpr float HEIGHT_SCALE = 64.0f;
   static constexpr float HEIGHT_OFFSET = 256.0f;
   static constexpr uint32_t HEIGHT_MAX = 0xffffu;
@@ -63,9 +68,15 @@ struct ChunkVertex
     return static_cast<float>(packed) / HEIGHT_SCALE - HEIGHT_OFFSET;
   }
 
-  static uint32_t packTint(float tint)
+  static constexpr uint32_t packHeightfield(uint32_t x, uint32_t z, uint32_t direction, uint32_t bandTexture, uint32_t widthShift)
   {
-    return static_cast<uint32_t>(glm::clamp(std::lround(tint * TINT_MAX), 0L, static_cast<long>(TINT_MAX)));
+    return x | (z << HEIGHTFIELD_Z_SHIFT) | (HEIGHTFIELD_FACE << FACE_SHIFT) | (direction << HEIGHTFIELD_DIRECTION_SHIFT) |
+           (bandTexture << HEIGHTFIELD_BAND_SHIFT) | (widthShift << HEIGHTFIELD_WIDTH_SHIFT);
+  }
+
+  static constexpr uint32_t packBox(uint32_t x, uint32_t z, uint32_t direction)
+  {
+    return x | (direction << BOX_DIRECTION_SHIFT) | (BOX_FACE << FACE_SHIFT) | (z << BOX_Z_SHIFT);
   }
 
   static constexpr uint32_t packTexture(uint32_t texture, uint32_t bandTexture)
