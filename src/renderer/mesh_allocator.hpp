@@ -2,6 +2,7 @@
 #define MESH_ALLOCATOR_HPP
 
 #include <cstdint>
+#include <optional>
 #include <variant>
 #include <core/arena_allocator.hpp>
 #include <core/chunk_mesh.hpp>
@@ -40,6 +41,14 @@ struct ChunkMeshUnload
 
 using ChunkMeshMessage = std::variant<ChunkMeshLoad, ChunkMeshUnload>;
 
+struct MeshMemoryStats
+{
+  uint32_t vertexUsed = 0;
+  uint32_t vertexLargestFree = 0;
+  uint32_t indexUsed = 0;
+  uint32_t indexLargestFree = 0;
+};
+
 class MeshAllocator
 {
 private:
@@ -60,7 +69,7 @@ private:
 
   vk::raii::CommandPool createCommandPool();
   vk::raii::CommandBuffer createCommandBuffer();
-  void stage(const void *srcData, uint32_t srcSize, vk::raii::Buffer &dstBuffer, uint32_t dstOffset);
+  uint8_t *stage(uint32_t size, vk::raii::Buffer &dstBuffer, uint32_t dstOffset);
 
 public:
   MeshAllocator(GpuResource &resource, vk::raii::Buffer &vertexBuffer, vk::raii::Buffer &indexBuffer);
@@ -68,10 +77,11 @@ public:
   MeshAllocator(const MeshAllocator &) = delete;
   MeshAllocator &operator=(const MeshAllocator &) = delete;
 
-  MeshAllocation allocate(const ChunkMesh &mesh);
+  std::optional<MeshAllocation> allocate(const ChunkMesh &mesh);
   void free(MeshAllocation &allocation);
   bool needsFlush(size_t vertexCount, size_t indexCount) const;
   void flush();
+  MeshMemoryStats getStats() const;
 };
 
 #endif // MESH_ALLOCATOR_HPP

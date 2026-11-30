@@ -103,6 +103,7 @@ public:
       input.pollEvents();
       chunkSystem.rethrowIfFailed();
       chunkSystem.setViewerPosition(camera.position);
+      renderer.setMeshMemoryStats(chunkSystem.getMeshMemoryStats());
       gameplay();
       renderer.render();
     }

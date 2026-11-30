@@ -538,6 +538,59 @@ size_t countSmoothVertices(const ChunkMesh &mesh)
 }
 }
 
+TEST_CASE("the worst-case chunk meshes fit 16-bit indices")
+{
+  World world(0);
+  Chunk &chunk = addEmptyChunk(world, {0, 0, 0});
+  ChunkMeshGenerator generator(world);
+  Heightmap heightmap;
+
+  for (int x = -1; x <= CHUNK_SIZE; x++)
+    for (int z = -1; z <= CHUNK_SIZE; z++)
+      heightmap.at(x, z) = (x * 7 + z * 13) % 11;
+
+  const std::array<BlockType, 3> materials = {BLOCK_AIR, BLOCK_OAK_LEAVES, BLOCK_GRASS};
+
+  auto fill = [&chunk](auto &&type)
+  {
+    for (int x = 0; x < CHUNK_SIZE; x++)
+      for (int y = 0; y < CHUNK_SIZE; y++)
+        for (int z = 0; z < CHUNK_SIZE; z++)
+          chunk.getVoxel(x, y, z).type = type(x, y, z);
+  };
+
+  SUBCASE("leaves and air checkerboard")
+  {
+    fill([&](int x, int y, int z) { return materials[(x + y + z) % 2]; });
+  }
+
+  SUBCASE("grass and air checkerboard")
+  {
+    fill([&](int x, int y, int z) { return materials[(x + y + z) % 2 * 2]; });
+  }
+
+  SUBCASE("air, leaves and grass in a three-way pattern")
+  {
+    fill([&](int x, int y, int z) { return materials[(x + y + z) % 3]; });
+  }
+
+  SUBCASE("leaves rows separated by grass rows")
+  {
+    fill([&](int, int y, int z) { return materials[(y + z) % 2 + 1]; });
+  }
+
+  SUBCASE("leaves and grass checkerboard")
+  {
+    fill([&](int x, int y, int z) { return materials[(x + y + z) % 2 + 1]; });
+  }
+
+  ChunkMesh plain = generator.getChunkMesh(chunk, ChunkBorders{});
+  ChunkMesh smooth = generator.getChunkMesh(chunk, ChunkBorders{}, &heightmap);
+
+  CHECK(plain.vertices.size() <= MAX_CHUNK_MESH_VERTICES);
+  CHECK(smooth.vertices.size() <= MAX_CHUNK_MESH_VERTICES);
+}
+
 TEST_CASE("a zero normal component round-trips exactly")
 {
   const uint32_t packed = ChunkVertex::packNormal({0.0f, 1.0f, 0.0f});

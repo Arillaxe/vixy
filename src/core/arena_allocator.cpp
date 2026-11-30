@@ -2,40 +2,65 @@
 #include <algorithm>
 #include <assert.h>
 
-ArenaAllocator::ArenaAllocator(uint32_t capacity)
+ArenaAllocator::ArenaAllocator(uint32_t size)
+    : capacity(size), freeBytes(size)
 {
-  if (capacity > 0)
-    freeRanges.push_back({0, capacity});
+  if (size > 0)
+    freeRanges.push_back({0, size});
 }
 
 bool ArenaAllocator::allocate(uint32_t size, uint32_t &offset)
 {
   assert(size != 0);
 
+  size_t best = freeRanges.size();
+
   for (size_t i = 0; i < freeRanges.size(); ++i)
   {
-    FreeRange &range = freeRanges[i];
+    const uint32_t rangeSize = freeRanges[i].size;
 
-    if (range.size < size)
+    if (rangeSize < size || (best != freeRanges.size() && rangeSize >= freeRanges[best].size))
       continue;
 
-    offset = range.offset;
+    best = i;
 
-    range.offset += size;
-    range.size -= size;
-
-    if (range.size == 0)
-      freeRanges.erase(freeRanges.begin() + i);
-
-    return true;
+    if (rangeSize == size)
+      break;
   }
 
-  return false;
+  if (best == freeRanges.size())
+    return false;
+
+  FreeRange &range = freeRanges[best];
+  offset = range.offset;
+
+  range.offset += size;
+  range.size -= size;
+
+  if (range.size == 0)
+    freeRanges.erase(freeRanges.begin() + best);
+
+  freeBytes -= size;
+
+  return true;
+}
+
+uint32_t ArenaAllocator::getLargestFreeRange() const
+{
+  uint32_t largest = 0;
+
+  for (const FreeRange &range : freeRanges)
+    largest = std::max(largest, range.size);
+
+  return largest;
 }
 
 void ArenaAllocator::free(uint32_t offset, uint32_t size)
 {
   assert(size != 0);
+  assert(size <= capacity - freeBytes);
+
+  freeBytes += size;
 
   auto next = std::lower_bound(
       freeRanges.begin(),
