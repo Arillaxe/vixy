@@ -396,7 +396,7 @@ TEST_CASE("heightfield cells flag desert columns like generateChunk and draw the
   CHECK(checkedMesh);
 }
 
-TEST_CASE("no trees grow on desert columns")
+TEST_CASE("only cacti grow on desert columns")
 {
   ChunkGenerator generator(WORLD_SEED);
   int x = 0;
@@ -413,7 +413,7 @@ TEST_CASE("no trees grow on desert columns")
       for (const Tree &tree : generator.getTrees(chunkX, chunkZ))
       {
         ++trees;
-        CHECK(!generator.isDesertColumn(tree.x, tree.z));
+        CHECK(generator.isDesertColumn(tree.x, tree.z) == (tree.type == TREE_CACTUS));
       }
     }
   }

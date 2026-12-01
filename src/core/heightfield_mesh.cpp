@@ -8,6 +8,7 @@
 #include <bit>
 #include <cassert>
 #include <map>
+#include <optional>
 
 namespace
 {
@@ -31,6 +32,7 @@ namespace
   constexpr uint32_t TREE_GROUND_AO = 1;
   constexpr uint32_t TREE_CANOPY_SHADE_AO = 1;
   constexpr uint32_t LEAF_UNDERSIDE_AO = 2;
+  constexpr int CACTUS_MAX_CLUSTER_CELLS = 2;
 
   using CornerAo = std::array<uint32_t, 4>;
 
@@ -137,27 +139,29 @@ namespace
     }
   };
 
-  void pushTreeBox(MeshBuilder &builder, const TreeBox &box, uint32_t texture, bool withTop, uint32_t bottomAo, uint32_t topAo)
+  void pushTreeBox(MeshBuilder &builder, const TreeBox &box, uint32_t texture, bool withTop, uint32_t bottomAo, uint32_t topAo, std::optional<uint32_t> topTexture = std::nullopt)
   {
-    auto vertex = [texture](int x, int z, uint32_t direction, int height, uint32_t ao)
+    auto vertex = [](uint32_t tex, int x, int z, uint32_t direction, int height, uint32_t ao)
     {
-      return ChunkVertex{ChunkVertex::packBox(static_cast<uint32_t>(x), static_cast<uint32_t>(z), direction), ChunkVertex::withAo(ChunkVertex::packTexture(texture, ChunkVertex::packHeight(static_cast<float>(height))), ao)};
+      return ChunkVertex{ChunkVertex::packBox(static_cast<uint32_t>(x), static_cast<uint32_t>(z), direction), ChunkVertex::withAo(ChunkVertex::packTexture(tex, ChunkVertex::packHeight(static_cast<float>(height))), ao)};
     };
 
     auto side = [&](uint32_t direction, glm::ivec2 a, glm::ivec2 b)
     {
       builder.quad(
           direction,
-          {vertex(a.x, a.y, direction, box.bottom, bottomAo), vertex(b.x, b.y, direction, box.bottom, bottomAo), vertex(a.x, a.y, direction, box.top, topAo), vertex(b.x, b.y, direction, box.top, topAo)},
+          {vertex(texture, a.x, a.y, direction, box.bottom, bottomAo), vertex(texture, b.x, b.y, direction, box.bottom, bottomAo), vertex(texture, a.x, a.y, direction, box.top, topAo), vertex(texture, b.x, b.y, direction, box.top, topAo)},
           {glm::vec3(a.x, box.bottom, a.y), glm::vec3(b.x, box.bottom, b.y), glm::vec3(a.x, box.top, a.y)},
           {static_cast<float>(box.bottom), static_cast<float>(box.bottom), static_cast<float>(box.top), static_cast<float>(box.top)});
     };
 
     if (withTop)
     {
+      const uint32_t top = topTexture.value_or(texture);
+
       builder.quad(
           POS_Y,
-          {vertex(box.minX, box.minZ, POS_Y, box.top, AO_OPEN), vertex(box.maxX, box.minZ, POS_Y, box.top, AO_OPEN), vertex(box.minX, box.maxZ, POS_Y, box.top, AO_OPEN), vertex(box.maxX, box.maxZ, POS_Y, box.top, AO_OPEN)},
+          {vertex(top, box.minX, box.minZ, POS_Y, box.top, AO_OPEN), vertex(top, box.maxX, box.minZ, POS_Y, box.top, AO_OPEN), vertex(top, box.minX, box.maxZ, POS_Y, box.top, AO_OPEN), vertex(top, box.maxX, box.maxZ, POS_Y, box.top, AO_OPEN)},
           {glm::vec3(box.minX, box.top, box.minZ), glm::vec3(box.maxX, box.top, box.minZ), glm::vec3(box.minX, box.top, box.maxZ)},
           {static_cast<float>(box.top), static_cast<float>(box.top), static_cast<float>(box.top), static_cast<float>(box.top)});
     }
@@ -557,6 +561,20 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     const int canopyBottom = std::max(tree.trunkTop() - tree.canopyHeight(), tree.y) + lift;
     const uint32_t leafTexture = BLOCK_FACE_TEXTURES[tree.shape().leaves].side;
     const uint32_t trunkTexture = BLOCK_FACE_TEXTURES[tree.shape().log].side;
+
+    if (tree.shape().leaves == BLOCK_AIR)
+    {
+      if (clusterCells > CACTUS_MAX_CLUSTER_CELLS)
+        continue;
+
+      TreeBox body{localX, localZ, localX + trunkWidth, localZ + trunkWidth, tree.y + lift, tree.top() + 1 + lift};
+
+      if (clampBox(body, size))
+        pushTreeBox(builder, body, trunkTexture, true, TREE_GROUND_AO, AO_OPEN, static_cast<uint32_t>(BLOCK_FACE_TEXTURES[tree.shape().log].top));
+
+      continue;
+    }
+
     const TreeBox canopy{
         .minX = localX - tree.canopyRadius,
         .minZ = localZ - tree.canopyRadius,
