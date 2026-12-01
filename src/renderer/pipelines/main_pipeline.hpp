@@ -12,6 +12,7 @@ struct PipelineVariant
   vk::CullModeFlags cullMode = vk::CullModeFlagBits::eBack;
   bool shadow = false;
   bool blend = false;
+  bool sampleShading = true;
 };
 
 class MainPipeline : public GpuPipeline
@@ -22,6 +23,7 @@ private:
   vk::raii::Pipeline skyPipeline = nullptr;
   vk::raii::Pipeline shadowPipeline = nullptr;
   vk::raii::Pipeline waterPipeline = nullptr;
+  vk::raii::Pipeline cloudPipeline = nullptr;
 
   vk::raii::Pipeline buildPipeline(const vk::PipelineVertexInputStateCreateInfo &vertexInputInfo, const PipelineVariant &variant);
   vk::PipelineVertexInputStateCreateInfo chunkVertexInput();
@@ -29,6 +31,7 @@ private:
   vk::raii::Pipeline createSkyPipeline();
   vk::raii::Pipeline createShadowPipeline();
   vk::raii::Pipeline createWaterPipeline();
+  vk::raii::Pipeline createCloudPipeline();
 
 protected:
   vk::raii::PipelineLayout createPipelineLayout() override;
@@ -43,6 +46,7 @@ public:
   vk::raii::Pipeline &getSkyPipeline() { return skyPipeline; }
   vk::raii::Pipeline &getShadowPipeline() { return shadowPipeline; }
   vk::raii::Pipeline &getWaterPipeline() { return waterPipeline; }
+  vk::raii::Pipeline &getCloudPipeline() { return cloudPipeline; }
 };
 
 #endif // MAIN_PIPELINE_HPP

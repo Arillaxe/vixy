@@ -62,6 +62,7 @@ MainPipeline::MainPipeline(GpuContext &context, GpuSwapchain &swapchain, GpuReso
   skyPipeline = createSkyPipeline();
   shadowPipeline = createShadowPipeline();
   waterPipeline = createWaterPipeline();
+  cloudPipeline = createCloudPipeline();
 }
 
 vk::PipelineVertexInputStateCreateInfo MainPipeline::chunkVertexInput()
@@ -129,6 +130,20 @@ vk::raii::Pipeline MainPipeline::createWaterPipeline()
                                                .cullMode = vk::CullModeFlagBits::eNone,
                                                .blend = true,
                                            });
+}
+
+vk::raii::Pipeline MainPipeline::createCloudPipeline()
+{
+  vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
+
+  return buildPipeline(vertexInputInfo, {
+                                            .vertexEntry = "skyVertMain",
+                                            .fragmentEntry = "cloudFragMain",
+                                            .depthWrite = false,
+                                            .cullMode = vk::CullModeFlagBits::eNone,
+                                            .blend = true,
+                                            .sampleShading = false,
+                                        });
 }
 
 vk::raii::Pipeline MainPipeline::createEntityPipeline()
@@ -222,8 +237,8 @@ vk::raii::Pipeline MainPipeline::buildPipeline(const vk::PipelineVertexInputStat
 
   vk::PipelineMultisampleStateCreateInfo multisampling{
       .rasterizationSamples = variant.shadow ? vk::SampleCountFlagBits::e1 : gpuContext.getMsaaSamples(),
-      .sampleShadingEnable = variant.shadow ? vk::False : vk::True,
-      .minSampleShading = variant.shadow ? 0.0f : 0.2f,
+      .sampleShadingEnable = variant.shadow || !variant.sampleShading ? vk::False : vk::True,
+      .minSampleShading = variant.shadow || !variant.sampleShading ? 0.0f : 0.2f,
   };
 
   vk::PipelineColorBlendAttachmentState colorBlendAttachment{

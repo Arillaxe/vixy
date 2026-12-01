@@ -37,6 +37,15 @@ constexpr glm::vec3 UNDERWATER_FOG_COLOR{0.04f, 0.17f, 0.30f};
 constexpr float UNDERWATER_FOG_MIN_BRIGHTNESS = 0.08f;
 constexpr float UNDERWATER_FOG_START = 0.0f;
 constexpr float UNDERWATER_FOG_END = 28.0f * VOXEL_SIZE;
+constexpr double CLOUD_CELL_SIZE = 12.0 * VOXEL_SIZE;
+constexpr float CLOUD_THICKNESS_VOXELS = 4.0f;
+constexpr double CLOUD_PERIOD = 1024.0;
+constexpr glm::dvec2 CLOUD_WIND_DIRECTION{1.0, 0.0};
+constexpr float CLOUD_MIN_ALTITUDE_VOXELS = 100.0f;
+constexpr float CLOUD_MAX_ALTITUDE_VOXELS = 320.0f;
+constexpr float CLOUD_MAX_WIND_SPEED = 10.0f;
+constexpr float CLOUD_SHADOW_FADE_LOW = 0.02f;
+constexpr float CLOUD_SHADOW_FADE_HIGH = 0.25f;
 constexpr vk::DeviceSize DRAW_COMMAND_SIZE = sizeof(vk::DrawIndexedIndirectCommand);
 constexpr vk::DeviceSize MAX_DRAW_SIZE = DRAW_COMMAND_SIZE * FRAME_DRAW_COUNT;
 constexpr vk::DeviceSize MAX_INSTANCE_SIZE = sizeof(ChunkInstance) * FRAME_DRAW_COUNT;
@@ -707,6 +716,18 @@ UniformBufferObject Renderer::buildUniforms(const SkyState &sky, const ShadowCas
 	ubo.time = std::fmod(std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count(), ANIMATION_TIME_WRAP);
 	ubo.underwater = underwater ? 1.0f : 0.0f;
 
+	const glm::dvec2 cloudGrid = (glm::dvec2(camera.position.x, camera.position.z) - cloudOffset) / CLOUD_CELL_SIZE;
+	const glm::dvec2 cloudCell = glm::floor(cloudGrid);
+
+	ubo.cloudCoverage = cloudCoverage;
+	ubo.cloudBottom = cloudAltitude * VOXEL_SIZE;
+	ubo.cloudTop = (cloudAltitude + CLOUD_THICKNESS_VOXELS) * VOXEL_SIZE;
+	ubo.cloudCameraCell = glm::vec2(glm::mod(cloudCell, CLOUD_PERIOD));
+	ubo.cloudCameraFraction = glm::min(glm::vec2(cloudGrid - cloudCell), glm::vec2(std::nextafter(1.0f, 0.0f)));
+	ubo.cloudLightDirection = glm::normalize(sky.lightDirection);
+	ubo.cloudsEnabled = cloudsEnabled ? 1.0f : 0.0f;
+	ubo.cloudShadowStrength = cloudsEnabled && cloudShadowsEnabled ? glm::smoothstep(CLOUD_SHADOW_FADE_LOW, CLOUD_SHADOW_FADE_HIGH, sky.lightDirection.y) : 0.0f;
+
 	if (underwater)
 	{
 		const float brightness = std::max(glm::dot(sky.horizonColor, glm::vec3(0.3f, 0.6f, 0.1f)), UNDERWATER_FOG_MIN_BRIGHTNESS);
@@ -717,6 +738,13 @@ UniformBufferObject Renderer::buildUniforms(const SkyState &sky, const ShadowCas
 	}
 
 	return ubo;
+}
+
+void Renderer::advanceClouds(float deltaSeconds)
+{
+	const glm::dvec2 step = glm::normalize(CLOUD_WIND_DIRECTION) * static_cast<double>(cloudWindSpeed * VOXEL_SIZE * deltaSeconds);
+
+	cloudOffset = glm::mod(cloudOffset + step, CLOUD_PERIOD * CLOUD_CELL_SIZE);
 }
 
 void Renderer::render()
@@ -768,6 +796,7 @@ void Renderer::render()
 	const float deltaSeconds = std::min(std::chrono::duration<float>(frameTime - lastFrameTime).count(), MAX_DAY_STEP_SECONDS);
 	lastFrameTime = frameTime;
 	dayCycle.advance(deltaSeconds);
+	advanceClouds(deltaSeconds);
 
 	const float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
 	const SkyState sky = skyStateAt(dayCycle.getTimeOfDay());
@@ -931,6 +960,12 @@ void Renderer::render()
 			WATER_MAX_DRAW_COUNT,
 			sizeof(vk::DrawIndexedIndirectCommand));
 
+	if (cloudsEnabled && !underwater)
+	{
+		commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getCloudPipeline());
+		commandBuffer.draw(3, 1, 0, 0);
+	}
+
 	// GUI
 
 	gui.beginFrame();
@@ -1092,5 +1127,16 @@ void Renderer::drawTimeGUI()
 		dayCycle.setPaused(paused);
 
 	ImGui::Checkbox("Shadows", &shadowsEnabled);
+	drawCloudGUI();
 	ImGui::End();
+}
+
+void Renderer::drawCloudGUI()
+{
+	ImGui::SeparatorText("Clouds");
+	ImGui::Checkbox("Enable clouds", &cloudsEnabled);
+	ImGui::SliderFloat("Coverage", &cloudCoverage, 0.0f, 1.0f, "%.2f");
+	ImGui::SliderFloat("Altitude", &cloudAltitude, CLOUD_MIN_ALTITUDE_VOXELS, CLOUD_MAX_ALTITUDE_VOXELS, "%.0f voxels");
+	ImGui::SliderFloat("Wind speed", &cloudWindSpeed, 0.0f, CLOUD_MAX_WIND_SPEED, "%.1f voxels/s");
+	ImGui::Checkbox("Cloud shadows", &cloudShadowsEnabled);
 }

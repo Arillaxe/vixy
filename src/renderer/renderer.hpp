@@ -23,6 +23,10 @@
 #include <core/shadow_cascades.hpp>
 #include <core/frame_stats.hpp>
 
+constexpr float DEFAULT_CLOUD_COVERAGE = 0.3f;
+constexpr float DEFAULT_CLOUD_ALTITUDE_VOXELS = 180.0f;
+constexpr float DEFAULT_CLOUD_WIND_SPEED = 1.5f;
+
 struct ChunkDrawEntry
 {
   MeshAllocation allocation;
@@ -100,6 +104,12 @@ private:
   ShadowCascadeSchedule shadowSchedule;
   ShadowCascades renderedCascades{};
   bool underwater = false;
+  bool cloudsEnabled = true;
+  bool cloudShadowsEnabled = true;
+  float cloudCoverage = DEFAULT_CLOUD_COVERAGE;
+  float cloudAltitude = DEFAULT_CLOUD_ALTITUDE_VOXELS;
+  float cloudWindSpeed = DEFAULT_CLOUD_WIND_SPEED;
+  glm::dvec2 cloudOffset{0.0};
   std::chrono::steady_clock::time_point lastFrameTime = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
 
@@ -120,7 +130,9 @@ private:
   void recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades, uint32_t cascadeMask);
   void bindShadowMap();
   UniformBufferObject buildUniforms(const SkyState &sky, const ShadowCascades &cascades, float deltaSeconds);
+  void advanceClouds(float deltaSeconds);
   void drawTimeGUI();
+  void drawCloudGUI();
   void drawFrameTimeGraph();
   void memoryBarrier(
       vk::raii::CommandBuffer &commandBuffer,

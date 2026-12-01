@@ -44,8 +44,16 @@ struct UniformBuffer {
     float3 sunColor;
     float time;
     float underwater;
+    float cloudCoverage;
+    float cloudBottom;
+    float cloudTop;
+    float2 cloudCameraCell;
+    float2 cloudCameraFraction;
+    float cloudsEnabled;
+    float cloudShadowStrength;
     float padding0;
     float padding1;
+    float3 cloudLightDirection;
     float padding2;
 };
 
@@ -88,6 +96,11 @@ struct WaterVSOutput {
 struct SkyVSOutput {
     float4 pos : SV_Position;
     float2 ndc;
+};
+
+struct CloudOutput {
+    float4 color : SV_Target;
+    float depth : SV_Depth;
 };
 
 struct PushConstants {
@@ -156,6 +169,26 @@ static const float WATER_GRAZING_POWER = 3.0;
 static const float WATER_FRESNEL_BASE = 0.02;
 static const float WATER_FRESNEL_POWER = 5.0;
 static const float WATER_REFLECTION_STRENGTH = 0.8;
+static const float CLOUD_CELL_SIZE = 120.0;
+static const int CLOUD_PERIOD = 1024;
+static const int CLOUD_SHAPE_SPACING = 8;
+static const int CLOUD_WARP_SPACING = 16;
+static const float CLOUD_WARP_AMPLITUDE = 3.0;
+static const float2 CLOUD_OCTAVE_WEIGHTS = float2(0.7, 0.3);
+static const float CLOUD_VALUE_MEAN = 0.505;
+static const float CLOUD_VALUE_CONTRAST = 1.8;
+static const int CLOUD_MAX_STEPS = 160;
+static const float CLOUD_CAP_FADE_START = 0.6;
+static const float CLOUD_OPACITY = 0.85;
+static const float3 CLOUD_ALBEDO = float3(0.95, 0.95, 0.97);
+static const float CLOUD_FOG_MAX = 0.8;
+static const float CLOUD_FOG_DISTANCE = 250.0;
+static const float CLOUD_SHADOW_DARKNESS = 0.65;
+static const float CLOUD_SHADOW_EDGE_NEAR = 0.08;
+static const float CLOUD_SHADOW_EDGE_FAR = 0.5;
+static const float CLOUD_SHADOW_EDGE_DISTANCE = 30000.0;
+static const float CLOUD_RAY_EPSILON = 1e-5;
+static const float CLOUD_FAR = 1e30;
 
 float unpackHeight(uint textureId) {
     return float((textureId >> BAND_TEXTURE_SHIFT) & HEIGHT_MASK) / HEIGHT_SCALE - HEIGHT_OFFSET;
@@ -270,11 +303,121 @@ bool ditherVisible(float2 pixel, float dither) {
     return dither >= 0.0 ? noise < dither : noise >= dither + 1.0;
 }
 
-float fogAt(float3 worldPos) {
-    float3 offset = worldPos - ubo.cameraPosition;
+float fogAtOffset(float3 offset) {
     float distance = ubo.underwater > 0.5 ? length(offset) : length(offset.xz);
 
     return smoothstep(ubo.fogStart, ubo.fogEnd, distance);
+}
+
+float fogAt(float3 worldPos) {
+    return fogAtOffset(worldPos - ubo.cameraPosition);
+}
+
+float cloudLatticeValue(int2 lattice, int count, int seed) {
+    int2 wrapped = lattice & int2(count - 1);
+    return float(hashCell(int3(wrapped, seed)) & 0xffffu) / 65535.0;
+}
+
+float cloudNoise(int2 cell, int spacing, int seed) {
+    int count = CLOUD_PERIOD / spacing;
+    int2 base = cell / spacing;
+    float2 f = (float2(cell - base * spacing) + 0.5) / float(spacing);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float a = cloudLatticeValue(base, count, seed);
+    float b = cloudLatticeValue(base + int2(1, 0), count, seed);
+    float c = cloudLatticeValue(base + int2(0, 1), count, seed);
+    float d = cloudLatticeValue(base + int2(1, 1), count, seed);
+
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+int2 wrapCloudCell(int2 cell) {
+    return cell & int2(CLOUD_PERIOD - 1);
+}
+
+int2 rotateCloudCell(int2 cell) {
+    return wrapCloudCell(int2(2 * cell.x + cell.y, 2 * cell.y - cell.x));
+}
+
+bool cloudFilled(int2 cell) {
+    int2 wrapped = wrapCloudCell(cell);
+    float2 warp = float2(cloudNoise(wrapped, CLOUD_WARP_SPACING, 4), cloudNoise(wrapped, CLOUD_WARP_SPACING, 5));
+    int2 shape = wrapCloudCell(wrapped + int2(round((warp - 0.5) * CLOUD_WARP_AMPLITUDE)));
+    int2 detail = rotateCloudCell(shape);
+    float value = cloudNoise(shape, CLOUD_SHAPE_SPACING, 1) * CLOUD_OCTAVE_WEIGHTS.x
+        + cloudNoise(detail, CLOUD_SHAPE_SPACING, 2) * CLOUD_OCTAVE_WEIGHTS.y;
+
+    return (value - CLOUD_VALUE_MEAN) * CLOUD_VALUE_CONTRAST + 0.5 > 1.0 - ubo.cloudCoverage;
+}
+
+int2 cloudCameraCell() {
+    return int2(ubo.cloudCameraCell);
+}
+
+float2 cloudGridOffset(float2 offsetXZ) {
+    return ubo.cloudCameraFraction + offsetXZ / CLOUD_CELL_SIZE;
+}
+
+float3 cloudShade(float3 normal) {
+    float direct = max(dot(normal, ubo.cloudLightDirection), 0.0);
+    float3 ambient = lerp(ubo.groundAmbient, ubo.skyAmbient, normal.y * 0.5 + 0.5);
+
+    return CLOUD_ALBEDO * (ubo.lightColor * direct + ambient);
+}
+
+float3 cloudFogColor() {
+    return (cloudShade(float3(0, 1, 0)) + cloudShade(float3(0, -1, 0))) * 0.5;
+}
+
+bool cameraInCloud() {
+    if (ubo.cloudsEnabled == 0.0 || ubo.underwater > 0.5)
+        return false;
+
+    float y = ubo.cameraPosition.y;
+
+    if (y < ubo.cloudBottom || y >= ubo.cloudTop)
+        return false;
+
+    return cloudFilled(cloudCameraCell());
+}
+
+float3 applyCloudFog(float3 color, float distance) {
+    if (!cameraInCloud())
+        return color;
+
+    return lerp(color, cloudFogColor(), CLOUD_FOG_MAX * (1.0 - exp(-distance / CLOUD_FOG_DISTANCE)));
+}
+
+float cloudCoverAt(float2 grid, float edge) {
+    float2 shifted = grid - 0.5;
+    float2 baseCorner = floor(shifted);
+    int2 base = cloudCameraCell() + int2(baseCorner);
+    float2 weight = smoothstep(0.5 - edge, 0.5 + edge, shifted - baseCorner);
+
+    if (all(weight * (1.0 - weight) == 0.0))
+        return cloudFilled(base + int2(weight)) ? 1.0 : 0.0;
+
+    float a = cloudFilled(base) ? 1.0 : 0.0;
+    float b = cloudFilled(base + int2(1, 0)) ? 1.0 : 0.0;
+    float c = cloudFilled(base + int2(0, 1)) ? 1.0 : 0.0;
+    float d = cloudFilled(base + int2(1, 1)) ? 1.0 : 0.0;
+
+    return lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);
+}
+
+float cloudShadow(float3 worldPos) {
+    if (ubo.cloudShadowStrength <= 0.0 || worldPos.y >= ubo.cloudBottom || ubo.cloudLightDirection.y <= 0.0)
+        return 1.0;
+
+    float3 offset = worldPos - ubo.cameraPosition;
+    float layer = (ubo.cloudBottom + ubo.cloudTop) * 0.5;
+    float t = (layer - worldPos.y) / ubo.cloudLightDirection.y;
+    float2 layerOffset = offset.xz + ubo.cloudLightDirection.xz * t;
+    float edge = lerp(CLOUD_SHADOW_EDGE_NEAR, CLOUD_SHADOW_EDGE_FAR, saturate(length(offset.xz) / CLOUD_SHADOW_EDGE_DISTANCE));
+    float cover = cloudCoverAt(cloudGridOffset(layerOffset), edge);
+
+    return 1.0 - cover * CLOUD_SHADOW_DARKNESS * ubo.cloudShadowStrength;
 }
 
 float detailFadeAt(float3 worldPos) {
@@ -333,7 +476,7 @@ float3 lighting(float3 worldPos, float3 normal, float3 faceNormal, float ao) {
     float direct = max(dot(n, ubo.lightDirection), 0.0);
 
     if (direct > 0.0 && dot(faceNormal, ubo.lightDirection) > 0.0)
-        direct *= shadowFactor(worldPos, faceNormal);
+        direct *= shadowFactor(worldPos, faceNormal) * cloudShadow(worldPos);
     else
         direct = 0.0;
 
@@ -437,7 +580,9 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
         color.rgb *= 1.0 + detailFade * float3(brightness + hue, brightness, brightness - hue);
     }
 
-    return float4(lerp(color.rgb, ubo.fogColor, fogAt(vertIn.worldPos)), color.a);
+    float3 fogged = lerp(color.rgb, ubo.fogColor, fogAt(vertIn.worldPos));
+
+    return float4(applyCloudFog(fogged, length(vertIn.worldPos - ubo.cameraPosition)), color.a);
 }
 
 [shader("fragment")]
@@ -481,7 +626,9 @@ float4 waterFragMain(WaterVSOutput vertIn) : SV_Target {
     float3 color = lerp(lit, sky, reflection);
     float alpha = lerp(WATER_OPACITY, 1.0, saturate(pow(1.0 - facing, WATER_GRAZING_POWER) + reflection));
 
-    return float4(lerp(color, ubo.fogColor, fogAt(vertIn.worldPos)), alpha);
+    float3 fogged = lerp(color, ubo.fogColor, fogAt(vertIn.worldPos));
+
+    return float4(applyCloudFog(fogged, length(vertIn.worldPos - ubo.cameraPosition)), alpha);
 }
 
 [shader("vertex")]
@@ -540,6 +687,11 @@ float stars(float3 direction) {
     return smoothstep(STAR_SIZE, 0.0, length(rotated - star)) * brightness;
 }
 
+float3 skyDirection(float2 ndc) {
+    float4 point = mul(ubo.skyMatrix, float4(ndc, 1.0, 1.0));
+    return normalize(point.xyz / point.w);
+}
+
 [shader("vertex")]
 SkyVSOutput skyVertMain(uint vertexId : SV_VertexID) {
     SkyVSOutput output;
@@ -556,8 +708,7 @@ float4 skyFragMain(SkyVSOutput vertIn) : SV_Target {
     if (ubo.underwater > 0.5)
         return float4(ubo.fogColor, 1.0);
 
-    float4 point = mul(ubo.skyMatrix, float4(vertIn.ndc, 1.0, 1.0));
-    float3 direction = normalize(point.xyz / point.w);
+    float3 direction = skyDirection(vertIn.ndc);
     float up = direction.y;
     float3 color = lerp(ubo.fogColor, ubo.zenithColor, sqrt(saturate(up)));
 
@@ -573,5 +724,108 @@ float4 skyFragMain(SkyVSOutput vertIn) : SV_Target {
     if (ubo.starVisibility > 0.0)
         color += stars(direction) * ubo.starVisibility * saturate(up * 6.0) * (1.0 - moonDisc);
 
-    return float4(color, 1.0);
+    return float4(applyCloudFog(color, CLOUD_FAR), 1.0);
+}
+
+struct CloudMarch {
+    int2 cell;
+    float2 tNext;
+    float t;
+    float3 normal;
+};
+
+bool marchClouds(inout CloudMarch march, int2 cellStep, float2 tDelta, float tExit, bool leavingCloud, int maxSteps) {
+    int2 cameraCell = cloudCameraCell();
+
+    for (int i = 0; i < maxSteps; i++) {
+        bool filled = cloudFilled(cameraCell + march.cell);
+
+        if (leavingCloud) {
+            leavingCloud = filled;
+        } else if (filled) {
+            return true;
+        }
+
+        if (march.tNext.x < march.tNext.y) {
+            march.t = march.tNext.x;
+            march.tNext.x += tDelta.x;
+            march.cell.x += cellStep.x;
+            march.normal = float3(-float(cellStep.x), 0.0, 0.0);
+        } else {
+            march.t = march.tNext.y;
+            march.tNext.y += tDelta.y;
+            march.cell.y += cellStep.y;
+            march.normal = float3(0.0, 0.0, -float(cellStep.y));
+        }
+
+        if (march.t >= tExit)
+            return false;
+    }
+
+    return false;
+}
+
+float4 cloudHitColor(float t, float3 normal, float3 direction, float tEnter, float stepReach) {
+    float fog = fogAtOffset(direction * t);
+    float capFade = smoothstep(CLOUD_CAP_FADE_START, 1.0, (t - tEnter) / stepReach);
+    float3 color = applyCloudFog(lerp(cloudShade(normal), ubo.fogColor, fog), t);
+
+    return float4(color, CLOUD_OPACITY * (1.0 - fog) * (1.0 - capFade));
+}
+
+[shader("fragment")]
+CloudOutput cloudFragMain(SkyVSOutput vertIn) {
+    float3 direction = skyDirection(vertIn.ndc);
+    float cameraY = ubo.cameraPosition.y;
+    bool insideSlab = cameraY >= ubo.cloudBottom && cameraY < ubo.cloudTop;
+    float tEnter = 0.0;
+    float tExit = CLOUD_FAR;
+
+    if (abs(direction.y) >= CLOUD_RAY_EPSILON) {
+        float tBottom = (ubo.cloudBottom - cameraY) / direction.y;
+        float tTop = (ubo.cloudTop - cameraY) / direction.y;
+
+        tEnter = max(min(tBottom, tTop), 0.0);
+        tExit = max(tBottom, tTop);
+    } else if (!insideSlab) {
+        discard;
+    }
+
+    tExit = min(tExit, ubo.fogEnd / max(length(direction.xz), CLOUD_RAY_EPSILON));
+
+    if (tEnter >= tExit)
+        discard;
+
+    float2 grid = cloudGridOffset(direction.xz * tEnter);
+    float2 cellCorner = floor(grid);
+    int2 cell = int2(cellCorner);
+    int2 cellStep = int2(direction.x >= 0.0 ? 1 : -1, direction.z >= 0.0 ? 1 : -1);
+    float2 axisSpeed = abs(direction.xz) / CLOUD_CELL_SIZE;
+    float2 tDelta = float2(
+        axisSpeed.x > CLOUD_RAY_EPSILON ? 1.0 / axisSpeed.x : CLOUD_FAR,
+        axisSpeed.y > CLOUD_RAY_EPSILON ? 1.0 / axisSpeed.y : CLOUD_FAR);
+    float2 toBoundary = float2(
+        cellStep.x > 0 ? cellCorner.x + 1.0 - grid.x : grid.x - cellCorner.x,
+        cellStep.y > 0 ? cellCorner.y + 1.0 - grid.y : grid.y - cellCorner.y);
+    float2 tNext = tEnter + toBoundary * tDelta;
+    CloudMarch front;
+    front.cell = cell;
+    front.tNext = tNext;
+    front.t = tEnter;
+    front.normal = float3(0.0, direction.y > 0.0 ? -1.0 : 1.0, 0.0);
+
+    if (!marchClouds(front, cellStep, tDelta, tExit, insideSlab, CLOUD_MAX_STEPS))
+        discard;
+
+    float stepReach = float(CLOUD_MAX_STEPS - 1) * CLOUD_CELL_SIZE / max(abs(direction.x) + abs(direction.z), CLOUD_RAY_EPSILON);
+    float3 offset = direction * front.t;
+    float4 color = cloudHitColor(front.t, front.normal, direction, tEnter, stepReach);
+    float4 viewPos = mul(ubo.view, float4(offset, 0.0));
+    float4 clip = mul(ubo.proj, float4(viewPos.xyz, 1.0));
+
+    CloudOutput output;
+    output.color = color;
+    output.depth = saturate(clip.z / clip.w);
+
+    return output;
 }
