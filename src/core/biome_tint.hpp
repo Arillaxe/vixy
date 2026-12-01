@@ -43,13 +43,14 @@ inline BiomeCorners biomeCornersForKey(const ChunkGenerator &generator, const Ch
   const int x1 = x0 + extent;
   const int z1 = z0 + extent;
 
+  const Climate c00 = generator.getClimate(x0, z0);
+  const Climate c10 = generator.getClimate(x1, z0);
+  const Climate c01 = generator.getClimate(x0, z1);
+  const Climate c11 = generator.getClimate(x1, z1);
+
   return {
-      packBiomeCorners(
-          generator.getClimate(x0, z0).jungleWeight,
-          generator.getClimate(x1, z0).jungleWeight,
-          generator.getClimate(x0, z1).jungleWeight,
-          generator.getClimate(x1, z1).jungleWeight),
-      0,
+      packBiomeCorners(c00.jungleWeight, c10.jungleWeight, c01.jungleWeight, c11.jungleWeight),
+      packBiomeCorners(c00.desertWeight, c10.desertWeight, c01.desertWeight, c11.desertWeight),
       0,
   };
 }

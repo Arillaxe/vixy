@@ -117,6 +117,7 @@ static const float CHUNK_SIZE = 16.0;
 static const uint TEXTURE_GRASS = 0;
 static const uint TEXTURE_DIRT_GRASS = 2;
 static const float3 JUNGLE_GRASS_TINT = float3(0.72, 1.08, 0.62);
+static const float3 DESERT_GRASS_TINT = float3(1.12, 1.0, 0.55);
 static const float GRASS_GREEN_MIN = 0.02;
 static const float GRASS_GREEN_MAX = 0.10;
 static const uint SMOOTH_NORMAL_BIT = 1u << 18;
@@ -566,7 +567,7 @@ float bilinearCornerWeight(uint corners, float2 local) {
 }
 
 float3 biomeGrassTint(float3 weights) {
-    return lerp(float3(1.0, 1.0, 1.0), JUNGLE_GRASS_TINT, weights.x);
+    return float3(1.0, 1.0, 1.0) + (JUNGLE_GRASS_TINT - 1.0) * weights.x + (DESERT_GRASS_TINT - 1.0) * weights.y;
 }
 
 float3 tintGrass(float3 texel, uint textureId, float3 worldPos, float3 box, uint3 corners) {

@@ -254,7 +254,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     if (rocky[x * N + z])
       return BLOCK_STONE;
 
-    return isSandColumnTop(cell.top(x, z)) ? BLOCK_SAND : BLOCK_GRASS;
+    return cell.isDesert(x, z) || isSandColumnTop(cell.top(x, z)) ? BLOCK_SAND : BLOCK_GRASS;
   };
 
   MeshBuilder builder;

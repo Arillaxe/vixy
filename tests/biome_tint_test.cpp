@@ -33,12 +33,11 @@ TEST_CASE("unpackBiomeCorner round trips every byte value")
   }
 }
 
-TEST_CASE("biomeCornersForKey leaves desert and cold channels empty")
+TEST_CASE("biomeCornersForKey leaves the cold channel empty")
 {
   ChunkGenerator generator(1234);
   const BiomeCorners corners = biomeCornersForKey(generator, makeChunkMeshKey({3, 0, -2}, 0));
 
-  CHECK(corners[BIOME_CHANNEL_DESERT] == 0);
   CHECK(corners[BIOME_CHANNEL_COLD] == 0);
 }
 
