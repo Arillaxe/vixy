@@ -10,6 +10,7 @@ struct ChunkVSInput {
     [[vk::location(1)]] uint32_t textureId;
     [[vk::location(2)]] float4 originScale;
     [[vk::location(3)]] float dither;
+    [[vk::location(4)]] uint3 biomeCorners;
 };
 
 static const uint SHADOW_CASCADE_COUNT = 4;
@@ -74,6 +75,8 @@ struct VSOutput {
     nointerpolation float step;
     nointerpolation float jitterSize;
     nointerpolation float dither;
+    nointerpolation float3 biomeBox;
+    nointerpolation uint3 biomeCorners;
 };
 
 struct ShadowVSOutput {
@@ -110,6 +113,12 @@ struct PushConstants {
 PushConstants push;
 
 static const float VOXEL_SIZE = 10.0;
+static const float CHUNK_SIZE = 16.0;
+static const uint TEXTURE_GRASS = 0;
+static const uint TEXTURE_DIRT_GRASS = 2;
+static const float3 JUNGLE_GRASS_TINT = float3(0.72, 1.08, 0.62);
+static const float GRASS_GREEN_MIN = 0.02;
+static const float GRASS_GREEN_MAX = 0.10;
 static const uint SMOOTH_NORMAL_BIT = 1u << 18;
 static const uint NORMAL_X_SHIFT = 19;
 static const uint NORMAL_Z_SHIFT = 25;
@@ -502,6 +511,8 @@ VSOutput vertMain(ChunkVSInput input) {
     output.step = surface.bandStep;
     output.jitterSize = surface.jitterSize;
     output.dither = input.dither;
+    output.biomeBox = float3(input.originScale.xz, CHUNK_SIZE * input.originScale.w);
+    output.biomeCorners = input.biomeCorners;
 
     return output;
 }
@@ -539,8 +550,40 @@ VSOutput entityVertMain(VSInput input) {
     output.step = 1.0;
     output.jitterSize = 0.0;
     output.dither = 1.0;
+    output.biomeBox = float3(0.0, 0.0, 1.0);
+    output.biomeCorners = uint3(0, 0, 0);
 
     return output;
+}
+
+float bilinearCornerWeight(uint corners, float2 local) {
+    float w00 = float(corners & 255u);
+    float w10 = float((corners >> 8) & 255u);
+    float w01 = float((corners >> 16) & 255u);
+    float w11 = float((corners >> 24) & 255u);
+
+    return lerp(lerp(w00, w10, local.x), lerp(w01, w11, local.x), local.y) / 255.0;
+}
+
+float3 biomeGrassTint(float3 weights) {
+    return lerp(float3(1.0, 1.0, 1.0), JUNGLE_GRASS_TINT, weights.x);
+}
+
+float3 tintGrass(float3 texel, uint textureId, float3 worldPos, float3 box, uint3 corners) {
+    if (textureId != TEXTURE_GRASS && textureId != TEXTURE_DIRT_GRASS)
+        return texel;
+
+    float2 local = saturate((worldPos.xz - box.xy) / box.z);
+    float3 weights = float3(
+        bilinearCornerWeight(corners.x, local),
+        bilinearCornerWeight(corners.y, local),
+        bilinearCornerWeight(corners.z, local));
+    float mask = 1.0;
+
+    if (textureId == TEXTURE_DIRT_GRASS)
+        mask = smoothstep(GRASS_GREEN_MIN, GRASS_GREEN_MAX, texel.g - max(texel.r, texel.b));
+
+    return texel * lerp(float3(1.0, 1.0, 1.0), biomeGrassTint(weights), mask);
 }
 
 [shader("fragment")]
@@ -568,6 +611,8 @@ float4 fragMain(VSOutput vertIn) : SV_Target {
 
     if (texel.a < 0.5)
         discard;
+
+    texel.rgb = tintGrass(texel.rgb, textureId, vertIn.worldPos, vertIn.biomeBox, vertIn.biomeCorners);
 
     float4 color = float4(texel.rgb * lighting(vertIn.worldPos, vertIn.normal, vertIn.faceNormal, vertIn.ao), texel.a);
 

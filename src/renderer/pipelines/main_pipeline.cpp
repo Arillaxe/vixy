@@ -25,7 +25,7 @@ namespace
       },
   }};
 
-  constexpr std::array<vk::VertexInputAttributeDescription, 4> CHUNK_ATTRIBUTES{{
+  constexpr std::array<vk::VertexInputAttributeDescription, 5> CHUNK_ATTRIBUTES{{
       {
           .location = 0,
           .binding = 0,
@@ -50,6 +50,12 @@ namespace
           .format = vk::Format::eR32Sfloat,
           .offset = offsetof(ChunkInstance, dither),
       },
+      {
+          .location = 4,
+          .binding = 1,
+          .format = vk::Format::eR32G32B32Uint,
+          .offset = offsetof(ChunkInstance, biomeCorners),
+      },
   }};
 } // namespace
 
@@ -65,12 +71,12 @@ MainPipeline::MainPipeline(GpuContext &context, GpuSwapchain &swapchain, GpuReso
   cloudPipeline = createCloudPipeline();
 }
 
-vk::PipelineVertexInputStateCreateInfo MainPipeline::chunkVertexInput()
+vk::PipelineVertexInputStateCreateInfo MainPipeline::chunkVertexInput(bool withBiome)
 {
   return {
       .vertexBindingDescriptionCount = static_cast<uint32_t>(CHUNK_BINDINGS.size()),
       .pVertexBindingDescriptions = CHUNK_BINDINGS.data(),
-      .vertexAttributeDescriptionCount = static_cast<uint32_t>(CHUNK_ATTRIBUTES.size()),
+      .vertexAttributeDescriptionCount = static_cast<uint32_t>(withBiome ? CHUNK_ATTRIBUTES.size() : CHUNK_ATTRIBUTES.size() - 1),
       .pVertexAttributeDescriptions = CHUNK_ATTRIBUTES.data(),
   };
 }
@@ -95,7 +101,7 @@ vk::raii::PipelineLayout MainPipeline::createPipelineLayout()
 
 vk::raii::Pipeline MainPipeline::createPipeline()
 {
-  return buildPipeline(chunkVertexInput(), {.vertexEntry = "vertMain", .fragmentEntry = "fragMain"});
+  return buildPipeline(chunkVertexInput(true), {.vertexEntry = "vertMain", .fragmentEntry = "fragMain"});
 }
 
 vk::raii::Pipeline MainPipeline::createSkyPipeline()
@@ -113,7 +119,7 @@ vk::raii::Pipeline MainPipeline::createSkyPipeline()
 
 vk::raii::Pipeline MainPipeline::createShadowPipeline()
 {
-  return buildPipeline(chunkVertexInput(), {
+  return buildPipeline(chunkVertexInput(false), {
                                                .vertexEntry = "shadowVertMain",
                                                .fragmentEntry = "shadowFragMain",
                                                .cullMode = vk::CullModeFlagBits::eNone,
@@ -123,7 +129,7 @@ vk::raii::Pipeline MainPipeline::createShadowPipeline()
 
 vk::raii::Pipeline MainPipeline::createWaterPipeline()
 {
-  return buildPipeline(chunkVertexInput(), {
+  return buildPipeline(chunkVertexInput(false), {
                                                .vertexEntry = "waterVertMain",
                                                .fragmentEntry = "waterFragMain",
                                                .depthWrite = false,

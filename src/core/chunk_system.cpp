@@ -6,6 +6,7 @@
 #include <core/block.hpp>
 #include <core/chunk_mesh.hpp>
 #include <core/raycast.hpp>
+#include <core/biome_tint.hpp>
 #include <algorithm>
 
 namespace
@@ -802,6 +803,6 @@ bool ChunkSystem::uploadMesh(const ChunkMeshKey &key, const ChunkMesh &mesh, boo
   meshAllocation->key = key;
 
   meshAllocations.insert_or_assign(key, *meshAllocation);
-  queueMessage(ChunkMeshLoad{*meshAllocation, fade});
+  queueMessage(ChunkMeshLoad{*meshAllocation, fade, biomeCornersForKey(world.getGenerator(), key)});
   return true;
 }

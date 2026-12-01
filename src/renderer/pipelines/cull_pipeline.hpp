@@ -18,9 +18,11 @@ struct ChunkCullData
   float maxY;
   float dither;
   uint32_t waterIndexCount;
+  uint32_t biomeCorners[3];
+  uint32_t padding;
 };
 
-static_assert(sizeof(ChunkCullData) == 64 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, minY) == 48 && offsetof(ChunkCullData, waterIndexCount) == 60);
+static_assert(sizeof(ChunkCullData) == 80 && offsetof(ChunkCullData, firstIndex) == 16 && offsetof(ChunkCullData, faceIndexCounts) == 24 && offsetof(ChunkCullData, minY) == 48 && offsetof(ChunkCullData, waterIndexCount) == 60 && offsetof(ChunkCullData, biomeCorners) == 64);
 
 enum CullMode : uint32_t
 {

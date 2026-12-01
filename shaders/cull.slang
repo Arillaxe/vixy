@@ -14,11 +14,18 @@ struct ChunkCullData {
     float maxY;
     float dither;
     uint waterIndexCount;
+    uint biomeJungle;
+    uint biomeDesert;
+    uint biomeCold;
+    uint padding;
 };
 
 struct ChunkInstance {
     float4 originScale;
-    float4 extra;
+    float dither;
+    uint biomeJungle;
+    uint biomeDesert;
+    uint biomeCold;
 };
 
 struct DrawCommand {
@@ -110,7 +117,10 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
         ChunkInstance waterInstance;
         waterInstance.originScale = chunk.originScale;
-        waterInstance.extra = float4(chunk.dither, 0.0, 0.0, 0.0);
+        waterInstance.dither = chunk.dither;
+        waterInstance.biomeJungle = chunk.biomeJungle;
+        waterInstance.biomeDesert = chunk.biomeDesert;
+        waterInstance.biomeCold = chunk.biomeCold;
         instances[waterOutput] = waterInstance;
 
         DrawCommand waterCommand;
@@ -168,7 +178,10 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
 
         ChunkInstance instance;
         instance.originScale = chunk.originScale;
-        instance.extra = float4(chunk.dither, 0.0, 0.0, 0.0);
+        instance.dither = chunk.dither;
+        instance.biomeJungle = chunk.biomeJungle;
+        instance.biomeDesert = chunk.biomeDesert;
+        instance.biomeCold = chunk.biomeCold;
         instances[outputId] = instance;
 
         DrawCommand command;

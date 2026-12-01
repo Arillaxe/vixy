@@ -122,9 +122,9 @@ struct ChunkInstance
   glm::vec3 origin;
   float scale;
   float dither;
-  float padding[3];
+  uint32_t biomeCorners[3];
 };
 
-static_assert(sizeof(ChunkInstance) == 32 && offsetof(ChunkInstance, scale) == 12 && offsetof(ChunkInstance, dither) == 16);
+static_assert(sizeof(ChunkInstance) == 32 && offsetof(ChunkInstance, scale) == 12 && offsetof(ChunkInstance, dither) == 16 && offsetof(ChunkInstance, biomeCorners) == 20);
 
 #endif // VERTEX_HPP
