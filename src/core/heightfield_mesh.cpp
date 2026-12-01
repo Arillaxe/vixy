@@ -258,7 +258,10 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     if (rocky[x * N + z])
       return BLOCK_STONE;
 
-    return cell.isDesert(x, z) || isSandColumnTop(cell.top(x, z)) ? BLOCK_SAND : BLOCK_GRASS;
+    if (cell.isDesert(x, z) || isSandColumnTop(cell.top(x, z)))
+      return BLOCK_SAND;
+
+    return cell.isSnow(x, z) ? BLOCK_SNOW : BLOCK_GRASS;
   };
 
   MeshBuilder builder;
@@ -397,7 +400,13 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
   }
 
   const uint32_t stoneTexture = BLOCK_FACE_TEXTURES[BLOCK_STONE].side;
-  const uint32_t grassBand = BLOCK_FACE_TEXTURES[BLOCK_GRASS].sideBelow + 1u;
+
+  auto wallBand = [](BlockType block)
+  {
+    const BlockFaceTextures &faces = BLOCK_FACE_TEXTURES[block];
+
+    return faces.side != faces.sideBelow ? faces.sideBelow + 1u : 0u;
+  };
 
   PieceLines lines;
 
@@ -428,7 +437,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       lines[layer][i] = {bottom, top, direction, texture, band, ao};
     };
 
-    piece(0, topBottom, high, BLOCK_FACE_TEXTURES[highBlock].side, highBlock == BLOCK_GRASS ? grassBand : 0);
+    piece(0, topBottom, high, BLOCK_FACE_TEXTURES[highBlock].side, wallBand(highBlock));
     piece(1, bottomTop, topBottom, stoneTexture, 0);
     piece(2, low, bottomTop, stoneTexture, 0);
   };

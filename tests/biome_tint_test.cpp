@@ -33,12 +33,19 @@ TEST_CASE("unpackBiomeCorner round trips every byte value")
   }
 }
 
-TEST_CASE("biomeCornersForKey leaves the cold channel empty")
+TEST_CASE("biomeCornersForKey packs the cold weight into its own channel")
 {
   ChunkGenerator generator(1234);
-  const BiomeCorners corners = biomeCornersForKey(generator, makeChunkMeshKey({3, 0, -2}, 0));
+  const ChunkMeshKey key = makeChunkMeshKey({3, 0, -2}, 0);
+  const BiomeCorners corners = biomeCornersForKey(generator, key);
+  const int x0 = key.x * CHUNK_SIZE;
+  const int z0 = key.z * CHUNK_SIZE;
 
-  CHECK(corners[BIOME_CHANNEL_COLD] == 0);
+  CHECK(corners[BIOME_CHANNEL_COLD] == packBiomeCorners(
+                                           generator.getClimate(x0, z0).coldWeight,
+                                           generator.getClimate(x0 + CHUNK_SIZE, z0).coldWeight,
+                                           generator.getClimate(x0, z0 + CHUNK_SIZE).coldWeight,
+                                           generator.getClimate(x0 + CHUNK_SIZE, z0 + CHUNK_SIZE).coldWeight));
 }
 
 TEST_CASE("adjacent mesh keys share corner weights on their common edge")

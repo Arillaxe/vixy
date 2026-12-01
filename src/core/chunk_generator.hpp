@@ -150,12 +150,14 @@ struct HeightfieldCell
   int columnWidth = 0;
   std::vector<int> tops;
   std::vector<uint8_t> desert;
+  std::vector<uint8_t> snow;
   std::vector<Tree> trees;
 
   static constexpr int index(int columnX, int columnZ) { return (columnX + 1) * HEIGHTFIELD_GRID_SIZE + (columnZ + 1); }
 
   int top(int columnX, int columnZ) const { return tops[index(columnX, columnZ)]; }
   bool isDesert(int columnX, int columnZ) const { return !desert.empty() && desert[index(columnX, columnZ)] != 0; }
+  bool isSnow(int columnX, int columnZ) const { return !snow.empty() && snow[index(columnX, columnZ)] != 0; }
 };
 
 BlockType getTreeBlock(const Tree &tree, int x, int y, int z);
@@ -167,22 +169,26 @@ struct Climate
   double humidity;
   double jungleWeight;
   double desertWeight;
+  double coldWeight;
 };
 
 struct ClimateWeights
 {
   double jungle;
   double desert;
+  double cold;
 };
 
 constexpr double BIOME_JUNGLE_WEIGHT = 0.5;
 constexpr double BIOME_DESERT_WEIGHT = 0.5;
+constexpr double BIOME_COLD_WEIGHT = 0.5;
 
 enum class Biome
 {
   Plains,
   Jungle,
   Desert,
+  SnowyTaiga,
 };
 
 inline Biome biomeOf(const Climate &climate)
@@ -190,7 +196,10 @@ inline Biome biomeOf(const Climate &climate)
   if (climate.jungleWeight > BIOME_JUNGLE_WEIGHT)
     return Biome::Jungle;
 
-  return climate.desertWeight > BIOME_DESERT_WEIGHT ? Biome::Desert : Biome::Plains;
+  if (climate.desertWeight > BIOME_DESERT_WEIGHT)
+    return Biome::Desert;
+
+  return climate.coldWeight > BIOME_COLD_WEIGHT ? Biome::SnowyTaiga : Biome::Plains;
 }
 
 inline const char *biomeName(Biome biome)
@@ -201,6 +210,8 @@ inline const char *biomeName(Biome biome)
     return "Jungle";
   case Biome::Desert:
     return "Desert";
+  case Biome::SnowyTaiga:
+    return "Snowy Taiga";
   default:
     return "Plains/Forest";
   }
@@ -253,6 +264,7 @@ public:
 
   Climate getClimate(int x, int z) const;
   bool isDesertColumn(int x, int z) const;
+  bool isSnowColumn(int x, int z) const;
   int getWorldHeight(int x, int z) const;
   double getRiverDistance(int x, int z) const;
   Heightmap getHeightmap(int x, int z) const;

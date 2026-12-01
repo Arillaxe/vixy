@@ -78,10 +78,19 @@ namespace
   constexpr double DESERT_DUNE_OFFSET = 27000.53;
   constexpr double DESERT_EDGE_FREQUENCY = 0.17;
   constexpr double DESERT_EDGE_OFFSET = 29000.11;
-  constexpr double DESERT_EDGE_AMPLITUDE = 0.15;
+  constexpr double BIOME_EDGE_AMPLITUDE = 0.15;
+  constexpr double DESERT_EDGE_AMPLITUDE = BIOME_EDGE_AMPLITUDE;
   constexpr double DESERT_GROUND_WEIGHT = 0.5;
   constexpr double DESERT_TREE_CHECK_WEIGHT = 0.2;
   constexpr double DESERT_COLUMN_MIN_WEIGHT = DESERT_GROUND_WEIGHT - DESERT_EDGE_AMPLITUDE;
+  constexpr double COLD_TEMPERATURE_LOW = 0.23;
+  constexpr double COLD_TEMPERATURE_HIGH = 0.35;
+  constexpr double COLD_BASE_HEIGHT = 10.0;
+  constexpr double COLD_HILL_AMPLITUDE = 5.0;
+  constexpr double SNOW_EDGE_FREQUENCY = 0.17;
+  constexpr double SNOW_EDGE_OFFSET = 31000.77;
+  constexpr double SNOW_GROUND_WEIGHT = 0.5;
+  constexpr double SNOW_COLUMN_MIN_WEIGHT = SNOW_GROUND_WEIGHT - BIOME_EDGE_AMPLITUDE;
 
   constexpr int DIRT_DEPTH = 3;
 
@@ -654,6 +663,14 @@ double ChunkGenerator::baseHeight(int x, int z) const
     return height + (target - height) * desert;
   }
 
+  if (weights.cold > 0.0)
+  {
+    const double cold = weights.cold * smoothstep(JUNGLE_COAST_LOW, JUNGLE_COAST_HIGH, height);
+    const double target = WATER_LEVEL + COLD_BASE_HEIGHT + hills * COLD_HILL_AMPLITUDE;
+
+    return height + (target - height) * cold;
+  }
+
   return height;
 }
 
@@ -688,6 +705,7 @@ static ClimateWeights climateWeightsFrom(double temperature, double humidity)
                 smoothstep(JUNGLE_HUMIDITY_LOW, JUNGLE_HUMIDITY_HIGH, humidity),
       .desert = smoothstep(DESERT_TEMPERATURE_LOW, DESERT_TEMPERATURE_HIGH, temperature) *
                 smoothstep(DESERT_DRYNESS_LOW, DESERT_DRYNESS_HIGH, -humidity),
+      .cold = smoothstep(COLD_TEMPERATURE_LOW, COLD_TEMPERATURE_HIGH, -temperature),
   };
 }
 
@@ -696,7 +714,7 @@ ClimateWeights ChunkGenerator::climateWeightsAt(int x, int z) const
   const double temperature = temperatureAt(x, z);
 
   if (temperature <= std::min(JUNGLE_TEMPERATURE_LOW, DESERT_TEMPERATURE_LOW))
-    return {0.0, 0.0};
+    return {0.0, 0.0, smoothstep(COLD_TEMPERATURE_LOW, COLD_TEMPERATURE_HIGH, -temperature)};
 
   return climateWeightsFrom(temperature, humidityAt(x, z));
 }
@@ -712,6 +730,7 @@ Climate ChunkGenerator::getClimate(int x, int z) const
       .humidity = humidity,
       .jungleWeight = weights.jungle,
       .desertWeight = weights.desert,
+      .coldWeight = weights.cold,
   };
 }
 
@@ -728,6 +747,21 @@ bool ChunkGenerator::isDesertColumn(int x, int z) const
   const double edge = perlin.noise2D(x * DESERT_EDGE_FREQUENCY + DESERT_EDGE_OFFSET, z * DESERT_EDGE_FREQUENCY + DESERT_EDGE_OFFSET);
 
   return weight + edge * DESERT_EDGE_AMPLITUDE > DESERT_GROUND_WEIGHT;
+}
+
+bool ChunkGenerator::isSnowColumn(int x, int z) const
+{
+  const double weight = smoothstep(COLD_TEMPERATURE_LOW, COLD_TEMPERATURE_HIGH, -temperatureAt(x, z));
+
+  if (weight <= SNOW_COLUMN_MIN_WEIGHT)
+    return false;
+
+  if (weight > SNOW_GROUND_WEIGHT + BIOME_EDGE_AMPLITUDE)
+    return true;
+
+  const double edge = perlin.noise2D(x * SNOW_EDGE_FREQUENCY + SNOW_EDGE_OFFSET, z * SNOW_EDGE_FREQUENCY + SNOW_EDGE_OFFSET);
+
+  return weight + edge * BIOME_EDGE_AMPLITUDE > SNOW_GROUND_WEIGHT;
 }
 
 double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient) const
@@ -1018,6 +1052,7 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
   cell.columnWidth = width;
   cell.tops.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
   cell.desert.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
+  cell.snow.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
 
   for (int columnX = -1; columnX <= HEIGHTFIELD_COLUMNS; ++columnX)
   {
@@ -1029,6 +1064,7 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
 
       cell.tops[HeightfieldCell::index(columnX, columnZ)] = quantizeSurfaceTop(height, width);
       cell.desert[HeightfieldCell::index(columnX, columnZ)] = isDesertColumn(sampleX, sampleZ) ? 1 : 0;
+      cell.snow[HeightfieldCell::index(columnX, columnZ)] = isSnowColumn(sampleX, sampleZ) ? 1 : 0;
     }
   }
 
@@ -1151,7 +1187,7 @@ std::optional<TreeType> ChunkGenerator::treeTypeInCell(int cellX, int cellZ, Cli
     return std::nullopt;
   }
 
-  const double density = (TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(position.x, position.y)) * (1.0 - weights.desert);
+  const double density = (TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(position.x, position.y)) * (1.0 - weights.desert) * (1.0 - weights.cold);
 
   if (roll >= density)
     return std::nullopt;
@@ -1216,6 +1252,10 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
       return std::nullopt;
   }
   else if (weights.desert > DESERT_TREE_CHECK_WEIGHT && isDesertColumn(x, z))
+  {
+    return std::nullopt;
+  }
+  else if (weights.cold > SNOW_COLUMN_MIN_WEIGHT && isSnowColumn(x, z))
   {
     return std::nullopt;
   }
@@ -1367,7 +1407,9 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
 
       bool rocky = isRockyColumn(worldHeight, drop, step);
       const bool desert = !rocky && isDesertColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
-      BlockType surface = desert || isSandColumnTop((worldHeight + 1) * step) ? BLOCK_SAND : BLOCK_GRASS;
+      const bool beach = isSandColumnTop((worldHeight + 1) * step);
+      const bool snow = !rocky && !desert && !beach && isSnowColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
+      const BlockType surface = desert || beach ? BLOCK_SAND : snow ? BLOCK_SNOW : BLOCK_GRASS;
       const BlockType subsurface = desert ? BLOCK_SAND : BLOCK_DIRT;
 
       for (int localY = 0; localY < CHUNK_SIZE; ++localY)

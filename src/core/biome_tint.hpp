@@ -51,7 +51,7 @@ inline BiomeCorners biomeCornersForKey(const ChunkGenerator &generator, const Ch
   return {
       packBiomeCorners(c00.jungleWeight, c10.jungleWeight, c01.jungleWeight, c11.jungleWeight),
       packBiomeCorners(c00.desertWeight, c10.desertWeight, c01.desertWeight, c11.desertWeight),
-      0,
+      packBiomeCorners(c00.coldWeight, c10.coldWeight, c01.coldWeight, c11.coldWeight),
   };
 }
 
