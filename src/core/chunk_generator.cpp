@@ -64,6 +64,23 @@ namespace
   constexpr double JUNGLE_ROUND_OFFSET = 25000.19;
   constexpr double JUNGLE_COAST_LOW = WATER_LEVEL - 2.0;
   constexpr double JUNGLE_COAST_HIGH = WATER_LEVEL + 10.0;
+  constexpr double DESERT_TEMPERATURE_LOW = 0.0;
+  constexpr double DESERT_TEMPERATURE_HIGH = 0.12;
+  constexpr double DESERT_DRYNESS_LOW = 0.0;
+  constexpr double DESERT_DRYNESS_HIGH = 0.12;
+  constexpr double DESERT_BASE_HEIGHT = 9.0;
+  constexpr double DESERT_HILL_AMPLITUDE = 2.0;
+  constexpr double DESERT_DUNE_AMPLITUDE = 4.0;
+  constexpr double DESERT_DUNE_FREQUENCY_ACROSS = 0.04;
+  constexpr double DESERT_DUNE_FREQUENCY_ALONG = 0.012;
+  constexpr double DESERT_DUNE_COS = 0.8776;
+  constexpr double DESERT_DUNE_SIN = 0.4794;
+  constexpr double DESERT_DUNE_OFFSET = 27000.53;
+  constexpr double DESERT_EDGE_FREQUENCY = 0.17;
+  constexpr double DESERT_EDGE_OFFSET = 29000.11;
+  constexpr double DESERT_EDGE_AMPLITUDE = 0.15;
+  constexpr double DESERT_GROUND_WEIGHT = 0.5;
+  constexpr double DESERT_TREE_CHECK_WEIGHT = 0.2;
 
   constexpr int DIRT_DEPTH = 3;
 
@@ -572,18 +589,34 @@ double ChunkGenerator::baseHeight(int x, int z) const
   if (height <= JUNGLE_COAST_LOW)
     return height;
 
-  const double jungle = jungleWeightAt(x, z) * smoothstep(JUNGLE_COAST_LOW, JUNGLE_COAST_HIGH, height);
+  const ClimateWeights weights = climateWeightsAt(x, z);
 
-  if (jungle <= 0.0)
-    return height;
+  if (weights.jungle > 0.0)
+  {
+    const double jungle = weights.jungle * smoothstep(JUNGLE_COAST_LOW, JUNGLE_COAST_HIGH, height);
+    const double rounded = perlin.normalizedOctave2D(
+        x * JUNGLE_ROUND_FREQUENCY + JUNGLE_ROUND_OFFSET,
+        z * JUNGLE_ROUND_FREQUENCY + JUNGLE_ROUND_OFFSET,
+        1);
+    const double target = WATER_LEVEL + JUNGLE_BASE_HEIGHT + hills * JUNGLE_HILL_AMPLITUDE + rounded * JUNGLE_ROUND_AMPLITUDE;
 
-  const double rounded = perlin.normalizedOctave2D(
-      x * JUNGLE_ROUND_FREQUENCY + JUNGLE_ROUND_OFFSET,
-      z * JUNGLE_ROUND_FREQUENCY + JUNGLE_ROUND_OFFSET,
-      1);
-  const double target = WATER_LEVEL + JUNGLE_BASE_HEIGHT + hills * JUNGLE_HILL_AMPLITUDE + rounded * JUNGLE_ROUND_AMPLITUDE;
+    return height + (target - height) * jungle;
+  }
 
-  return height + (target - height) * jungle;
+  if (weights.desert > 0.0)
+  {
+    const double desert = weights.desert * smoothstep(JUNGLE_COAST_LOW, JUNGLE_COAST_HIGH, height);
+    const double across = x * DESERT_DUNE_COS + z * DESERT_DUNE_SIN;
+    const double along = z * DESERT_DUNE_COS - x * DESERT_DUNE_SIN;
+    const double ridge = 1.0 - std::abs(perlin.noise2D(
+                                   across * DESERT_DUNE_FREQUENCY_ACROSS + DESERT_DUNE_OFFSET,
+                                   along * DESERT_DUNE_FREQUENCY_ALONG + DESERT_DUNE_OFFSET));
+    const double target = WATER_LEVEL + DESERT_BASE_HEIGHT + hills * DESERT_HILL_AMPLITUDE + ridge * ridge * DESERT_DUNE_AMPLITUDE;
+
+    return height + (target - height) * desert;
+  }
+
+  return height;
 }
 
 double ChunkGenerator::temperatureAt(int x, int z) const
@@ -610,32 +643,53 @@ double ChunkGenerator::humidityAt(int x, int z) const
       1.0);
 }
 
-static double jungleWeightFrom(double temperature, double humidity)
+static ClimateWeights climateWeightsFrom(double temperature, double humidity)
 {
-  return smoothstep(JUNGLE_TEMPERATURE_LOW, JUNGLE_TEMPERATURE_HIGH, temperature) *
-         smoothstep(JUNGLE_HUMIDITY_LOW, JUNGLE_HUMIDITY_HIGH, humidity);
+  return {
+      .jungle = smoothstep(JUNGLE_TEMPERATURE_LOW, JUNGLE_TEMPERATURE_HIGH, temperature) *
+                smoothstep(JUNGLE_HUMIDITY_LOW, JUNGLE_HUMIDITY_HIGH, humidity),
+      .desert = smoothstep(DESERT_TEMPERATURE_LOW, DESERT_TEMPERATURE_HIGH, temperature) *
+                smoothstep(DESERT_DRYNESS_LOW, DESERT_DRYNESS_HIGH, -humidity),
+  };
 }
 
-double ChunkGenerator::jungleWeightAt(int x, int z) const
+ClimateWeights ChunkGenerator::climateWeightsAt(int x, int z) const
 {
   const double temperature = temperatureAt(x, z);
 
-  if (temperature <= JUNGLE_TEMPERATURE_LOW)
-    return 0.0;
+  if (temperature <= std::min(JUNGLE_TEMPERATURE_LOW, DESERT_TEMPERATURE_LOW))
+    return {0.0, 0.0};
 
-  return jungleWeightFrom(temperature, humidityAt(x, z));
+  return climateWeightsFrom(temperature, humidityAt(x, z));
 }
 
 Climate ChunkGenerator::getClimate(int x, int z) const
 {
   const double temperature = temperatureAt(x, z);
   const double humidity = humidityAt(x, z);
+  const ClimateWeights weights = climateWeightsFrom(temperature, humidity);
 
   return {
       .temperature = temperature,
       .humidity = humidity,
-      .jungleWeight = jungleWeightFrom(temperature, humidity),
+      .jungleWeight = weights.jungle,
+      .desertWeight = weights.desert,
   };
+}
+
+bool ChunkGenerator::isDesertColumn(int x, int z) const
+{
+  const double weight = climateWeightsAt(x, z).desert;
+
+  if (weight <= DESERT_GROUND_WEIGHT - DESERT_EDGE_AMPLITUDE)
+    return false;
+
+  if (weight > DESERT_GROUND_WEIGHT + DESERT_EDGE_AMPLITUDE)
+    return true;
+
+  const double edge = perlin.noise2D(x * DESERT_EDGE_FREQUENCY + DESERT_EDGE_OFFSET, z * DESERT_EDGE_FREQUENCY + DESERT_EDGE_OFFSET);
+
+  return weight + edge * DESERT_EDGE_AMPLITUDE > DESERT_GROUND_WEIGHT;
 }
 
 double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient) const
@@ -728,6 +782,11 @@ double ChunkGenerator::riverValley(int x, int z, double base, double height) con
   if (distance >= halfWidth + bankWidth)
     return height;
 
+  const double dryness = 1.0 - climateWeightsAt(x, z).desert;
+
+  if (dryness <= 0.0)
+    return height;
+
   const double bank = WATER_LEVEL + highland * RIVER_HIGHLAND_RISE;
   const double bed = bank - RIVER_DEPTH - 1.0;
   double valley;
@@ -742,7 +801,7 @@ double ChunkGenerator::riverValley(int x, int z, double base, double height) con
     valley = bank + (height - bank) * smoothstep(0.0, bankWidth, distance - halfWidth);
   }
 
-  return height + (std::min(height, valley) - height) * strength;
+  return height + (std::min(height, valley) - height) * strength * dryness;
 }
 
 int ChunkGenerator::finishHeight(int x, int z, double base, const Gradient &gradient) const
@@ -920,14 +979,18 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
 
   cell.columnWidth = width;
   cell.tops.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
+  cell.desert.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
 
   for (int columnX = -1; columnX <= HEIGHTFIELD_COLUMNS; ++columnX)
   {
     for (int columnZ = -1; columnZ <= HEIGHTFIELD_COLUMNS; ++columnZ)
     {
-      const int height = sampler.height(originX + columnX * width + HEIGHTFIELD_SAMPLE_OFFSET, originZ + columnZ * width + HEIGHTFIELD_SAMPLE_OFFSET);
+      const int sampleX = originX + columnX * width + HEIGHTFIELD_SAMPLE_OFFSET;
+      const int sampleZ = originZ + columnZ * width + HEIGHTFIELD_SAMPLE_OFFSET;
+      const int height = sampler.height(sampleX, sampleZ);
 
       cell.tops[HeightfieldCell::index(columnX, columnZ)] = quantizeSurfaceTop(height, width);
+      cell.desert[HeightfieldCell::index(columnX, columnZ)] = isDesertColumn(sampleX, sampleZ) ? 1 : 0;
     }
   }
 
@@ -968,7 +1031,7 @@ static bool insideGiantReach(const std::vector<Tree> &giants, int x, int z)
 
 std::optional<Tree> ChunkGenerator::getGiantInCell(int cellX, int cellZ, const glm::ivec4 &bounds, HeightSampler &sampler) const
 {
-  const double jungleWeight = jungleWeightAt(cellX * GIANT_CELL_SIZE + GIANT_CELL_SIZE / 2, cellZ * GIANT_CELL_SIZE + GIANT_CELL_SIZE / 2);
+  const double jungleWeight = climateWeightsAt(cellX * GIANT_CELL_SIZE + GIANT_CELL_SIZE / 2, cellZ * GIANT_CELL_SIZE + GIANT_CELL_SIZE / 2).jungle;
 
   if (jungleWeight <= 0.0)
     return std::nullopt;
@@ -1022,7 +1085,8 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
     return std::nullopt;
 
   const uint32_t mix = hashCell(cellX, cellZ, treeSeed + 2);
-  const double jungleWeight = jungleWeightAt(cellX * TREE_CELL_SIZE + TREE_CELL_SIZE / 2, cellZ * TREE_CELL_SIZE + TREE_CELL_SIZE / 2);
+  const ClimateWeights weights = climateWeightsAt(cellX * TREE_CELL_SIZE + TREE_CELL_SIZE / 2, cellZ * TREE_CELL_SIZE + TREE_CELL_SIZE / 2);
+  const double jungleWeight = weights.jungle;
   const bool jungle = jungleWeight > 0.0 && (mix & 0xffffu) / 65536.0 < jungleWeight;
   const double roll = (placement & 0xffffu) / 65536.0;
   TreeType type = TREE_OAK;
@@ -1040,7 +1104,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
   }
   else
   {
-    const double density = TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(x, z);
+    const double density = (TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(x, z)) * (1.0 - weights.desert);
 
     if (roll >= density)
       return std::nullopt;
@@ -1051,6 +1115,9 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
   const int drop = std::max({height - heights[1], height - heights[2], height - heights[3], height - heights[4]});
 
   if (drop >= STEEP_DROP || height >= ROCK_LINE || isSandColumnTop(height + 1))
+    return std::nullopt;
+
+  if (weights.desert > DESERT_TREE_CHECK_WEIGHT && isDesertColumn(x, z))
     return std::nullopt;
 
   return makeTree(type, x, height + 1, z, shape);
@@ -1198,7 +1265,9 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
       });
 
       bool rocky = isRockyColumn(worldHeight, drop, step);
-      BlockType surface = isSandColumnTop((worldHeight + 1) * step) ? BLOCK_SAND : BLOCK_GRASS;
+      const bool desert = !rocky && isDesertColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
+      BlockType surface = desert || isSandColumnTop((worldHeight + 1) * step) ? BLOCK_SAND : BLOCK_GRASS;
+      const BlockType subsurface = desert ? BLOCK_SAND : BLOCK_DIRT;
 
       for (int localY = 0; localY < CHUNK_SIZE; ++localY)
       {
@@ -1221,7 +1290,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
         else if (worldY == worldHeight)
           voxel.type = surface;
         else
-          voxel.type = BLOCK_DIRT;
+          voxel.type = subsurface;
 
         ++chunk.voxelCount;
       }

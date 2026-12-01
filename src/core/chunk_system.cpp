@@ -344,6 +344,7 @@ void ChunkSystem::updateViewerClimate(const glm::vec3 &position)
   viewerTemperature.store(climate.temperature, std::memory_order_relaxed);
   viewerHumidity.store(climate.humidity, std::memory_order_relaxed);
   viewerJungleWeight.store(climate.jungleWeight, std::memory_order_relaxed);
+  viewerDesertWeight.store(climate.desertWeight, std::memory_order_relaxed);
 }
 
 MeshMemoryStats ChunkSystem::getMeshMemoryStats()

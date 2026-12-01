@@ -146,11 +146,13 @@ struct HeightfieldCell
 {
   int columnWidth = 0;
   std::vector<int> tops;
+  std::vector<uint8_t> desert;
   std::vector<Tree> trees;
 
   static constexpr int index(int columnX, int columnZ) { return (columnX + 1) * HEIGHTFIELD_GRID_SIZE + (columnZ + 1); }
 
   int top(int columnX, int columnZ) const { return tops[index(columnX, columnZ)]; }
+  bool isDesert(int columnX, int columnZ) const { return !desert.empty() && desert[index(columnX, columnZ)] != 0; }
 };
 
 BlockType getTreeBlock(const Tree &tree, int x, int y, int z);
@@ -161,24 +163,44 @@ struct Climate
   double temperature;
   double humidity;
   double jungleWeight;
+  double desertWeight;
+};
+
+struct ClimateWeights
+{
+  double jungle;
+  double desert;
 };
 
 constexpr double BIOME_JUNGLE_WEIGHT = 0.5;
+constexpr double BIOME_DESERT_WEIGHT = 0.5;
 
 enum class Biome
 {
   Plains,
   Jungle,
+  Desert,
 };
 
 inline Biome biomeOf(const Climate &climate)
 {
-  return climate.jungleWeight > BIOME_JUNGLE_WEIGHT ? Biome::Jungle : Biome::Plains;
+  if (climate.jungleWeight > BIOME_JUNGLE_WEIGHT)
+    return Biome::Jungle;
+
+  return climate.desertWeight > BIOME_DESERT_WEIGHT ? Biome::Desert : Biome::Plains;
 }
 
 inline const char *biomeName(Biome biome)
 {
-  return biome == Biome::Jungle ? "Jungle" : "Plains/Forest";
+  switch (biome)
+  {
+  case Biome::Jungle:
+    return "Jungle";
+  case Biome::Desert:
+    return "Desert";
+  default:
+    return "Plains/Forest";
+  }
 }
 
 class HeightSampler;
@@ -201,7 +223,7 @@ private:
   double ridgedNoise(double x, double z, int octaves) const;
   double temperatureAt(int x, int z) const;
   double humidityAt(int x, int z) const;
-  double jungleWeightAt(int x, int z) const;
+  ClimateWeights climateWeightsAt(int x, int z) const;
   double baseHeight(int x, int z) const;
   Gradient latticeGradient(int latticeX, int latticeZ) const;
   static Gradient interpolateGradient(
@@ -224,6 +246,7 @@ public:
   ChunkGenerator(uint32_t seed);
 
   Climate getClimate(int x, int z) const;
+  bool isDesertColumn(int x, int z) const;
   int getWorldHeight(int x, int z) const;
   double getRiverDistance(int x, int z) const;
   Heightmap getHeightmap(int x, int z) const;

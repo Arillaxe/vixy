@@ -298,8 +298,8 @@ TEST_CASE("render chunk range includes the tops of trees")
 
 TEST_CASE("tree placement is deterministic and stands on grass")
 {
-  ChunkGenerator a(5);
-  ChunkGenerator b(5);
+  ChunkGenerator a(12);
+  ChunkGenerator b(12);
   int treeCount = 0;
 
   for (int x = -4; x <= 4; ++x)
@@ -332,7 +332,7 @@ TEST_CASE("tree placement is deterministic and stands on grass")
 
 TEST_CASE("generated trees crossing a column border appear whole in both columns")
 {
-  ChunkGenerator generator(5);
+  ChunkGenerator generator(12);
   GeneratedWorld world(generator);
   int crossingTrees = 0;
 
