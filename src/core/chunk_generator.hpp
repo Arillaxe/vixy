@@ -62,9 +62,18 @@ constexpr int TREE_CANOPY_RADIUS = 2;
 constexpr int TREE_MAX_COARSE_STEP = 4;
 constexpr int TREE_COARSE_COVERAGE_DIVISOR = 4;
 
+constexpr int GIANT_CELL_SIZE = 4 * TREE_CELL_SIZE;
+constexpr int GIANT_CELL_MARGIN = 7;
+constexpr double JUNGLE_TREE_DENSITY = 0.9;
+constexpr double JUNGLE_BUSH_CHANCE = 0.8;
+constexpr double JUNGLE_GIANT_CHANCE = 0.5;
+
 enum TreeType : uint8_t
 {
   TREE_OAK = 0,
+  TREE_JUNGLE,
+  TREE_JUNGLE_GIANT,
+  TREE_JUNGLE_BUSH,
   TREE_TYPE_COUNT
 };
 
@@ -73,10 +82,18 @@ struct TreeShape
   int canopyRadius;
   BlockType log;
   BlockType leaves;
+  int trunkWidth;
+  int minTrunkHeight;
+  int trunkHeightRange;
+  int minCanopyRadius;
+  int verticalWeight;
 };
 
 constexpr std::array<TreeShape, TREE_TYPE_COUNT> TREE_SHAPES = {{
-    {TREE_CANOPY_RADIUS, BLOCK_OAK_LOG, BLOCK_OAK_LEAVES},
+    {TREE_CANOPY_RADIUS, BLOCK_OAK_LOG, BLOCK_OAK_LEAVES, 1, 4, 3, TREE_CANOPY_RADIUS, 1},
+    {3, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 1, 8, 7, 3, 1},
+    {6, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 2, 18, 11, 5, 2},
+    {2, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 1, 1, 2, 1, 1},
 }};
 
 constexpr int maxTreeCanopyRadius()
@@ -84,12 +101,18 @@ constexpr int maxTreeCanopyRadius()
   int radius = 0;
 
   for (const TreeShape &shape : TREE_SHAPES)
-    radius = shape.canopyRadius > radius ? shape.canopyRadius : radius;
+  {
+    const int reach = shape.canopyRadius + shape.trunkWidth - 1;
+    radius = reach > radius ? reach : radius;
+  }
 
   return radius;
 }
 
 constexpr int TREE_MAX_CANOPY_RADIUS = maxTreeCanopyRadius();
+
+static_assert(GIANT_CELL_MARGIN >= TREE_MAX_CANOPY_RADIUS);
+static_assert(GIANT_CELL_SIZE > 2 * GIANT_CELL_MARGIN);
 
 struct Tree
 {
@@ -104,9 +127,19 @@ struct Tree
 
   bool operator==(const Tree &other) const = default;
 
-  int trunkTop() const { return y + trunkHeight - 1; }
-  int top() const { return trunkTop() + canopyRadius; }
   const TreeShape &shape() const { return TREE_SHAPES[type]; }
+  int trunkTop() const { return y + trunkHeight - 1; }
+  int trunkWidth() const { return shape().trunkWidth; }
+  int canopyHeight() const
+  {
+    int height = 0;
+
+    while (height < canopyRadius && (height + 1) * (height + 1) * shape().verticalWeight <= canopyRadiusSquared)
+      ++height;
+
+    return height;
+  }
+  int top() const { return trunkTop() + canopyHeight(); }
 };
 
 struct HeightfieldCell
@@ -182,7 +215,8 @@ private:
   double riverValley(int x, int z, double base, double height) const;
   int finishHeight(int x, int z, double base, const Gradient &gradient) const;
   double forestCover(int x, int z) const;
-  std::optional<Tree> getTreeInCell(int cellX, int cellZ, HeightSampler &sampler) const;
+  std::optional<Tree> getGiantInCell(int cellX, int cellZ, const glm::ivec4 &bounds, HeightSampler &sampler) const;
+  std::optional<Tree> getTreeInCell(int cellX, int cellZ, HeightSampler &sampler, const std::vector<Tree> &giants) const;
   std::vector<Tree> collectTrees(int minX, int minZ, int size, int margin) const;
   std::vector<Tree> collectTrees(int minX, int minZ, int size, int margin, HeightSampler &sampler) const;
 

@@ -89,10 +89,6 @@ namespace
 
   constexpr int TREE_CELL_MARGIN = 1;
   constexpr int TREE_JITTER = TREE_CELL_SIZE - 2 * TREE_CELL_MARGIN;
-  constexpr int TREE_MIN_TRUNK_HEIGHT = 4;
-  constexpr int TREE_TRUNK_HEIGHT_RANGE = 3;
-  constexpr int TREE_MIN_CANOPY_RADIUS_SQUARED = 5;
-  constexpr int TREE_CANOPY_RADIUS_SQUARED_RANGE = 4;
   constexpr int TREE_CANOPY_EDGE = 3;
   constexpr uint32_t TREE_SALT = 0x9e3779b9u;
   constexpr double FOREST_FREQUENCY = 0.006;
@@ -100,9 +96,23 @@ namespace
   constexpr double FOREST_EDGE_LOW = -0.2;
   constexpr double FOREST_EDGE_HIGH = 0.3;
 
+  constexpr int GIANT_JITTER = GIANT_CELL_SIZE - 2 * GIANT_CELL_MARGIN;
+
+  constexpr bool validShapes()
+  {
+    for (const TreeShape &shape : TREE_SHAPES)
+    {
+      if (shape.minCanopyRadius < 1 || shape.minCanopyRadius > shape.canopyRadius || shape.trunkWidth < 1 || shape.trunkHeightRange < 1)
+        return false;
+    }
+
+    return true;
+  }
+
   static_assert(TREE_JITTER > 0);
-  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED >= TREE_SHAPES[TREE_OAK].canopyRadius * TREE_SHAPES[TREE_OAK].canopyRadius);
-  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED + TREE_CANOPY_RADIUS_SQUARED_RANGE - 1 < (TREE_SHAPES[TREE_OAK].canopyRadius + 1) * (TREE_SHAPES[TREE_OAK].canopyRadius + 1));
+  static_assert(GIANT_JITTER > 0 && GIANT_JITTER <= 256);
+  static_assert(GIANT_JITTER >= 2 * TREE_SHAPES[TREE_JUNGLE_GIANT].canopyRadius + TREE_SHAPES[TREE_JUNGLE_GIANT].trunkWidth);
+  static_assert(validShapes());
 
   struct SplinePoint
   {
@@ -364,11 +374,16 @@ BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
   if (y < tree.y)
     return BLOCK_AIR;
 
-  if (dx == 0 && dz == 0 && y <= tree.trunkTop())
-    return tree.shape().log;
+  const TreeShape &shape = tree.shape();
+  const int width = shape.trunkWidth;
 
+  if (dx >= 0 && dx < width && dz >= 0 && dz < width && y <= tree.trunkTop())
+    return shape.log;
+
+  const int offsetX = dx < 0 ? dx : (dx >= width ? dx - (width - 1) : 0);
+  const int offsetZ = dz < 0 ? dz : (dz >= width ? dz - (width - 1) : 0);
   const int dy = y - tree.trunkTop();
-  const int distanceSquared = dx * dx + dy * dy + dz * dz;
+  const int distanceSquared = offsetX * offsetX + shape.verticalWeight * dy * dy + offsetZ * offsetZ;
 
   if (distanceSquared > tree.canopyRadiusSquared)
     return BLOCK_AIR;
@@ -377,7 +392,7 @@ BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
       (hashCell(dx * 16 + dy, dz, tree.seed) & 3u) == 0)
     return BLOCK_AIR;
 
-  return tree.shape().leaves;
+  return shape.leaves;
 }
 
 void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
@@ -387,15 +402,14 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
   const glm::ivec3 origin = chunk.pos * CHUNK_SIZE;
   const int cellVolume = step * step * step;
 
-  auto write = [&chunk, step](const glm::ivec3 &local, BlockType type, const TreeShape &shape)
+  auto write = [&chunk, step](const glm::ivec3 &local, BlockType type)
   {
     Voxel &voxel = chunk.getVoxel(local.x, local.y, local.z);
-    const BlockType winner = step == 1 ? shape.log : shape.leaves;
-    const BlockType loser = step == 1 ? shape.leaves : shape.log;
+    const bool replaces = step == 1 ? (isLogBlock(type) && isLeafBlock(voxel.type)) : (isLeafBlock(type) && isLogBlock(voxel.type));
 
     if (voxel.type == BLOCK_AIR)
       ++chunk.voxelCount;
-    else if (!(type == winner && voxel.type == loser))
+    else if (!replaces)
       return;
 
     voxel.type = static_cast<uint8_t>(type);
@@ -411,7 +425,8 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
   for (const Tree &tree : trees)
   {
     const glm::ivec3 low = {tree.x - tree.canopyRadius, tree.y, tree.z - tree.canopyRadius};
-    const glm::ivec3 high = {tree.x + tree.canopyRadius, tree.top(), tree.z + tree.canopyRadius};
+    const int reach = tree.canopyRadius + tree.trunkWidth() - 1;
+    const glm::ivec3 high = {tree.x + reach, tree.top(), tree.z + reach};
     const glm::ivec3 firstCell = {floorDiv(low.x, step), floorDiv(low.y, step), floorDiv(low.z, step)};
     const glm::ivec3 cellCount = glm::ivec3(floorDiv(high.x, step), floorDiv(high.y, step), floorDiv(high.z, step)) - firstCell + 1;
 
@@ -437,7 +452,7 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
 
           glm::ivec2 &count = counts[cellIndex({floorDiv(x, step), floorDiv(y, step), floorDiv(z, step)})];
 
-          if (type == tree.shape().leaves)
+          if (isLeafBlock(type))
             ++count.x;
           else
             ++count.y;
@@ -472,9 +487,9 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
           const glm::ivec2 &count = counts[index];
 
           if (covered(count.x) || (!anyLeaves && index == densest && count.x > 0))
-            write(local, tree.shape().leaves, tree.shape());
+            write(local, tree.shape().leaves);
           else if (covered(count.y))
-            write(local, tree.shape().log, tree.shape());
+            write(local, tree.shape().log);
         }
       }
     }
@@ -921,7 +936,81 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
   return cell;
 }
 
-std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSampler &sampler) const
+static Tree makeTree(TreeType type, int x, int y, int z, uint32_t shapeHash)
+{
+  const TreeShape &shape = TREE_SHAPES[type];
+  const int radius = shape.minCanopyRadius + static_cast<int>((shapeHash >> 16) % static_cast<uint32_t>(shape.canopyRadius - shape.minCanopyRadius + 1));
+
+  return Tree{
+      .x = x,
+      .y = y,
+      .z = z,
+      .trunkHeight = shape.minTrunkHeight + static_cast<int>(shapeHash % static_cast<uint32_t>(shape.trunkHeightRange)),
+      .canopyRadiusSquared = radius * radius + 1 + static_cast<int>((shapeHash >> 8) % static_cast<uint32_t>(2 * radius)),
+      .seed = shapeHash,
+      .type = type,
+      .canopyRadius = radius,
+  };
+}
+
+static bool insideGiantReach(const std::vector<Tree> &giants, int x, int z)
+{
+  for (const Tree &giant : giants)
+  {
+    const int reach = giant.canopyRadius + giant.trunkWidth() - 1;
+
+    if (x >= giant.x - giant.canopyRadius && x <= giant.x + reach && z >= giant.z - giant.canopyRadius && z <= giant.z + reach)
+      return true;
+  }
+
+  return false;
+}
+
+std::optional<Tree> ChunkGenerator::getGiantInCell(int cellX, int cellZ, const glm::ivec4 &bounds, HeightSampler &sampler) const
+{
+  const double jungleWeight = jungleWeightAt(cellX * GIANT_CELL_SIZE + GIANT_CELL_SIZE / 2, cellZ * GIANT_CELL_SIZE + GIANT_CELL_SIZE / 2);
+
+  if (jungleWeight <= 0.0)
+    return std::nullopt;
+
+  const uint32_t placement = hashCell(cellX, cellZ, treeSeed + 16);
+
+  if ((placement & 0xffffu) / 65536.0 >= jungleWeight * JUNGLE_GIANT_CHANCE)
+    return std::nullopt;
+
+  const uint32_t shape = hashCell(cellX, cellZ, treeSeed + 17);
+  const int x = cellX * GIANT_CELL_SIZE + GIANT_CELL_MARGIN + static_cast<int>(((placement >> 16) & 0xffu) % GIANT_JITTER);
+  const int z = cellZ * GIANT_CELL_SIZE + GIANT_CELL_MARGIN + static_cast<int>((placement >> 24) % GIANT_JITTER);
+
+  if (x < bounds.x || x > bounds.y || z < bounds.z || z > bounds.w)
+    return std::nullopt;
+
+  const std::array<int, 4> trunk = {sampler.height(x, z), sampler.height(x + 1, z), sampler.height(x, z + 1), sampler.height(x + 1, z + 1)};
+  const int highest = *std::max_element(trunk.begin(), trunk.end());
+  const int lowest = *std::min_element(trunk.begin(), trunk.end());
+
+  if (highest - lowest >= STEEP_DROP || highest >= ROCK_LINE || isSandColumnTop(lowest + 1))
+    return std::nullopt;
+
+  const std::array<int, 8> around = {
+      sampler.height(x - 1, z),
+      sampler.height(x - 1, z + 1),
+      sampler.height(x + 2, z),
+      sampler.height(x + 2, z + 1),
+      sampler.height(x, z - 1),
+      sampler.height(x + 1, z - 1),
+      sampler.height(x, z + 2),
+      sampler.height(x + 1, z + 2),
+  };
+  const int lowestAround = *std::min_element(around.begin(), around.end());
+
+  if (highest - lowestAround >= STEEP_DROP)
+    return std::nullopt;
+
+  return makeTree(TREE_JUNGLE_GIANT, x, lowest + 1, z, shape);
+}
+
+std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSampler &sampler, const std::vector<Tree> &giants) const
 {
   const uint32_t placement = hashCell(cellX, cellZ, treeSeed);
   const uint32_t shape = hashCell(cellX, cellZ, treeSeed + 1);
@@ -929,10 +1018,33 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
   const int x = cellX * TREE_CELL_SIZE + TREE_CELL_MARGIN + static_cast<int>(((placement >> 16) & 0xffu) % TREE_JITTER);
   const int z = cellZ * TREE_CELL_SIZE + TREE_CELL_MARGIN + static_cast<int>((placement >> 24) % TREE_JITTER);
 
-  const double density = TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(x, z);
-
-  if ((placement & 0xffffu) / 65536.0 >= density)
+  if (insideGiantReach(giants, x, z))
     return std::nullopt;
+
+  const uint32_t mix = hashCell(cellX, cellZ, treeSeed + 2);
+  const double jungleWeight = jungleWeightAt(cellX * TREE_CELL_SIZE + TREE_CELL_SIZE / 2, cellZ * TREE_CELL_SIZE + TREE_CELL_SIZE / 2);
+  const bool jungle = jungleWeight > 0.0 && (mix & 0xffffu) / 65536.0 < jungleWeight;
+  const double roll = (placement & 0xffffu) / 65536.0;
+  TreeType type = TREE_OAK;
+
+  if (jungle)
+  {
+    const double density = TREE_MIN_DENSITY + (JUNGLE_TREE_DENSITY - TREE_MIN_DENSITY) * jungleWeight;
+
+    if (roll < density)
+      type = TREE_JUNGLE;
+    else if ((mix >> 16) / 65536.0 < jungleWeight * JUNGLE_BUSH_CHANCE)
+      type = TREE_JUNGLE_BUSH;
+    else
+      return std::nullopt;
+  }
+  else
+  {
+    const double density = TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(x, z);
+
+    if (roll >= density)
+      return std::nullopt;
+  }
 
   const std::array<int, 5> heights = {sampler.height(x, z), sampler.height(x - 1, z), sampler.height(x + 1, z), sampler.height(x, z - 1), sampler.height(x, z + 1)};
   const int height = heights[0];
@@ -941,16 +1053,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
   if (drop >= STEEP_DROP || height >= ROCK_LINE || isSandColumnTop(height + 1))
     return std::nullopt;
 
-  return Tree{
-      .x = x,
-      .y = height + 1,
-      .z = z,
-      .trunkHeight = TREE_MIN_TRUNK_HEIGHT + static_cast<int>(shape % TREE_TRUNK_HEIGHT_RANGE),
-      .canopyRadiusSquared = TREE_MIN_CANOPY_RADIUS_SQUARED + static_cast<int>((shape >> 8) % TREE_CANOPY_RADIUS_SQUARED_RANGE),
-      .seed = shape,
-      .type = TREE_OAK,
-      .canopyRadius = TREE_SHAPES[TREE_OAK].canopyRadius,
-  };
+  return makeTree(type, x, height + 1, z, shape);
 }
 
 std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size, int margin) const
@@ -967,6 +1070,29 @@ std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size, int
   const int highX = minX + size - 1 + margin;
   const int highZ = minZ + size - 1 + margin;
 
+  auto wanted = [&](const Tree &tree)
+  {
+    const int reach = tree.canopyRadius + tree.trunkWidth() - 1;
+
+    return tree.x >= lowX && tree.x <= highX && tree.z >= lowZ && tree.z <= highZ &&
+           tree.x - tree.canopyRadius < minX + size && tree.x + reach >= minX &&
+           tree.z - tree.canopyRadius < minZ + size && tree.z + reach >= minZ;
+  };
+
+  const glm::ivec4 giantBounds = {lowX - TREE_MAX_CANOPY_RADIUS, highX + TREE_MAX_CANOPY_RADIUS, lowZ - TREE_MAX_CANOPY_RADIUS, highZ + TREE_MAX_CANOPY_RADIUS};
+  std::vector<Tree> giants;
+
+  for (int cellX = floorDiv(lowX - TREE_MAX_CANOPY_RADIUS, GIANT_CELL_SIZE); cellX <= floorDiv(highX + TREE_MAX_CANOPY_RADIUS, GIANT_CELL_SIZE); ++cellX)
+  {
+    for (int cellZ = floorDiv(lowZ - TREE_MAX_CANOPY_RADIUS, GIANT_CELL_SIZE); cellZ <= floorDiv(highZ + TREE_MAX_CANOPY_RADIUS, GIANT_CELL_SIZE); ++cellZ)
+    {
+      std::optional<Tree> giant = getGiantInCell(cellX, cellZ, giantBounds, sampler);
+
+      if (giant)
+        giants.push_back(*giant);
+    }
+  }
+
   std::vector<Tree> trees;
 
   for (int cellX = floorDiv(lowX, TREE_CELL_SIZE); cellX <= floorDiv(highX, TREE_CELL_SIZE); ++cellX)
@@ -980,11 +1106,17 @@ std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size, int
           jitterMinZ + TREE_JITTER - 1 < lowZ || jitterMinZ > highZ)
         continue;
 
-      std::optional<Tree> tree = getTreeInCell(cellX, cellZ, sampler);
+      std::optional<Tree> tree = getTreeInCell(cellX, cellZ, sampler, giants);
 
-      if (tree && tree->x >= lowX && tree->x <= highX && tree->z >= lowZ && tree->z <= highZ)
+      if (tree && wanted(*tree))
         trees.push_back(*tree);
     }
+  }
+
+  for (const Tree &giant : giants)
+  {
+    if (wanted(giant))
+      trees.push_back(giant);
   }
 
   return trees;
