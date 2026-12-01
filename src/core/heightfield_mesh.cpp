@@ -267,6 +267,9 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
   auto surfaceBlock = [&](int x, int z)
   {
+    if (cell.isCap(x, z))
+      return BLOCK_SNOW_CAP;
+
     if (rocky[x * N + z])
       return BLOCK_STONE;
 

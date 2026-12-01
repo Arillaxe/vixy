@@ -26,6 +26,9 @@ struct Heightmap
 constexpr int WATER_LEVEL = 32;
 constexpr int BEACH_HEIGHT = 2;
 constexpr int ROCK_LINE = 130;
+constexpr int SNOW_LINE = 155;
+constexpr int SNOW_LINE_JITTER = 6;
+constexpr int SNOW_DEPTH = 3;
 constexpr int STEEP_DROP = 2;
 constexpr int HEIGHTFIELD_COLUMNS = 32;
 constexpr int HEIGHTFIELD_SAMPLE_OFFSET = 2;
@@ -160,6 +163,7 @@ struct HeightfieldCell
   std::vector<uint8_t> desert;
   std::vector<uint8_t> snow;
   std::vector<uint8_t> ice;
+  std::vector<uint8_t> cap;
   std::vector<Tree> trees;
 
   static constexpr int index(int columnX, int columnZ) { return (columnX + 1) * HEIGHTFIELD_GRID_SIZE + (columnZ + 1); }
@@ -168,6 +172,7 @@ struct HeightfieldCell
   bool isDesert(int columnX, int columnZ) const { return !desert.empty() && desert[index(columnX, columnZ)] != 0; }
   bool isSnow(int columnX, int columnZ) const { return !snow.empty() && snow[index(columnX, columnZ)] != 0; }
   bool isIce(int columnX, int columnZ) const { return !ice.empty() && ice[index(columnX, columnZ)] != 0; }
+  bool isCap(int columnX, int columnZ) const { return !cap.empty() && cap[index(columnX, columnZ)] != 0; }
 };
 
 BlockType getTreeBlock(const Tree &tree, int x, int y, int z);
@@ -275,6 +280,7 @@ public:
   Climate getClimate(int x, int z) const;
   bool isDesertColumn(int x, int z) const;
   bool isSnowColumn(int x, int z) const;
+  bool isSnowCapColumn(int coarseHeight, int drop, int step, int x, int z) const;
   bool isIceColumn(int x, int z) const;
   int getWorldHeight(int x, int z) const;
   double getRiverDistance(int x, int z) const;

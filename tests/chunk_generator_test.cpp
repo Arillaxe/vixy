@@ -137,11 +137,11 @@ TEST_CASE("steep drops and high peaks are bare stone")
   CHECK(chunk.getVoxel(8, 7, 8).type == BLOCK_STONE);
   CHECK(chunk.getVoxel(7, 4, 8).type == BLOCK_GRASS);
 
-  heightmap.heights.fill(200);
-  Chunk peak = generator.generateChunk(0, 12, 0, heightmap);
+  heightmap.heights.fill(ROCK_LINE + 10);
+  Chunk peak = generator.generateChunk(0, 8, 0, heightmap);
 
-  CHECK(peak.getVoxel(3, 8, 3).type == BLOCK_STONE);
-  CHECK(peak.getVoxel(3, 9, 3).type == BLOCK_AIR);
+  CHECK(peak.getVoxel(3, 12, 3).type == BLOCK_STONE);
+  CHECK(peak.getVoxel(3, 13, 3).type == BLOCK_AIR);
 }
 
 TEST_CASE("coarse heightmap is deterministic and matches neighboring cells")
