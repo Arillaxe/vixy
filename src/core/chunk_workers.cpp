@@ -1,5 +1,6 @@
 #include <core/chunk_workers.hpp>
 #include <core/heightfield_mesh.hpp>
+#include <core/thread_priority.hpp>
 
 namespace
 {
@@ -242,6 +243,8 @@ ChunkWorkerResults ChunkWorkers::takeResults()
 
 void ChunkWorkers::work()
 {
+  lowerCurrentThreadPriority();
+
   ChunkMeshGenerator meshGenerator;
 
   while (true)
