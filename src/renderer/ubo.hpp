@@ -36,7 +36,16 @@ struct UniformBufferObject
   glm::vec3 sunColor;
   float time;
   float underwater;
-  float padding[3];
+  float cloudCoverage;
+  float cloudBottom;
+  float cloudTop;
+  glm::vec2 cloudCameraCell;
+  glm::vec2 cloudCameraFraction;
+  float cloudsEnabled;
+  float cloudShadowStrength;
+  float padding[2];
+  glm::vec3 cloudLightDirection;
+  float padding2;
 };
 
 static_assert(SHADOW_CASCADE_COUNT == 4);
@@ -69,6 +78,14 @@ static_assert(offsetof(UniformBufferObject, cutoutTextureMask) == 636);
 static_assert(offsetof(UniformBufferObject, sunColor) == 640);
 static_assert(offsetof(UniformBufferObject, time) == 652);
 static_assert(offsetof(UniformBufferObject, underwater) == 656);
-static_assert(sizeof(UniformBufferObject) == 672);
+static_assert(offsetof(UniformBufferObject, cloudCoverage) == 660);
+static_assert(offsetof(UniformBufferObject, cloudBottom) == 664);
+static_assert(offsetof(UniformBufferObject, cloudTop) == 668);
+static_assert(offsetof(UniformBufferObject, cloudCameraCell) == 672);
+static_assert(offsetof(UniformBufferObject, cloudCameraFraction) == 680);
+static_assert(offsetof(UniformBufferObject, cloudsEnabled) == 688);
+static_assert(offsetof(UniformBufferObject, cloudShadowStrength) == 692);
+static_assert(offsetof(UniformBufferObject, cloudLightDirection) == 704);
+static_assert(sizeof(UniformBufferObject) == 720);
 
 #endif // UBO_HPP
