@@ -23,9 +23,9 @@
 #include <core/shadow_cascades.hpp>
 #include <core/frame_stats.hpp>
 
-constexpr float DEFAULT_CLOUD_COVERAGE = 0.45f;
+constexpr float DEFAULT_CLOUD_COVERAGE = 0.3f;
 constexpr float DEFAULT_CLOUD_ALTITUDE_VOXELS = 180.0f;
-constexpr float DEFAULT_CLOUD_WIND_SPEED = 4.0f;
+constexpr float DEFAULT_CLOUD_WIND_SPEED = 1.5f;
 
 struct ChunkDrawEntry
 {
