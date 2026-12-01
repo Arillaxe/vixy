@@ -16,6 +16,9 @@ enum BlockTexture : uint32_t
   BLOCK_TEXTURE_SAND = 7,
   BLOCK_TEXTURE_WATER_STILL = 8,
   BLOCK_TEXTURE_WATER_FLOW = 9,
+  BLOCK_TEXTURE_JUNGLE_LOG = 10,
+  BLOCK_TEXTURE_JUNGLE_LOG_TOP = 11,
+  BLOCK_TEXTURE_JUNGLE_LEAVES = 12,
   BLOCK_TEXTURE_COUNT
 };
 
@@ -30,6 +33,9 @@ constexpr std::array<const char *, BLOCK_TEXTURE_COUNT> BLOCK_TEXTURE_PATHS = {
     "textures/sand.png",
     "textures/water still.png",
     "textures/water flow.png",
+    "textures/jungle log.png",
+    "textures/jungle log top.png",
+    "textures/jungle leaves.png",
 };
 
 enum BlockType : uint32_t
@@ -42,6 +48,8 @@ enum BlockType : uint32_t
   BLOCK_OAK_LEAVES = 5,
   BLOCK_SAND = 6,
   BLOCK_WATER = 7,
+  BLOCK_JUNGLE_LOG = 8,
+  BLOCK_JUNGLE_LEAVES = 9,
   BLOCK_TYPE_COUNT
 };
 
@@ -64,11 +72,23 @@ constexpr std::array<BlockFaceTextures, BLOCK_TYPE_COUNT> BLOCK_FACE_TEXTURES = 
     {BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES, BLOCK_TEXTURE_OAK_LEAVES},
     {BLOCK_TEXTURE_SAND, BLOCK_TEXTURE_SAND, BLOCK_TEXTURE_SAND, BLOCK_TEXTURE_SAND},
     {BLOCK_TEXTURE_WATER_STILL, BLOCK_TEXTURE_WATER_STILL, BLOCK_TEXTURE_WATER_FLOW, BLOCK_TEXTURE_WATER_FLOW},
+    {BLOCK_TEXTURE_JUNGLE_LOG_TOP, BLOCK_TEXTURE_JUNGLE_LOG_TOP, BLOCK_TEXTURE_JUNGLE_LOG, BLOCK_TEXTURE_JUNGLE_LOG},
+    {BLOCK_TEXTURE_JUNGLE_LEAVES, BLOCK_TEXTURE_JUNGLE_LEAVES, BLOCK_TEXTURE_JUNGLE_LEAVES, BLOCK_TEXTURE_JUNGLE_LEAVES},
 }};
+
+constexpr bool isLeafBlock(uint32_t type)
+{
+  return type == BLOCK_OAK_LEAVES || type == BLOCK_JUNGLE_LEAVES;
+}
+
+constexpr bool isLogBlock(uint32_t type)
+{
+  return type == BLOCK_OAK_LOG || type == BLOCK_JUNGLE_LOG;
+}
 
 constexpr bool isOpaqueBlock(uint32_t type)
 {
-  return type != BLOCK_AIR && type != BLOCK_OAK_LEAVES && type != BLOCK_WATER;
+  return type != BLOCK_AIR && !isLeafBlock(type) && type != BLOCK_WATER;
 }
 
 constexpr bool isTerrainBlock(uint32_t type)
@@ -83,7 +103,7 @@ constexpr bool isSolidBlock(uint32_t type)
 
 constexpr bool isCutoutTexture(uint32_t texture)
 {
-  return texture == BLOCK_TEXTURE_OAK_LEAVES;
+  return texture == BLOCK_TEXTURE_OAK_LEAVES || texture == BLOCK_TEXTURE_JUNGLE_LEAVES;
 }
 
 constexpr BlockTexture DEFAULT_MESH_TEXTURE = BLOCK_TEXTURE_GRASS;

@@ -540,7 +540,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
   const int size = CHUNK_SIZE * step;
   const int clusterCells = treeClusterCells(step);
   std::map<std::pair<int, int>, TreeBox> clusters;
-  std::map<std::pair<int, int>, uint32_t> clusterTextures;
+  std::map<std::pair<int, int>, std::map<uint32_t, int>> clusterVotes;
 
   for (const Tree &tree : cell.trees)
   {
@@ -549,15 +549,19 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
     assert(localX >= 0 && localX < size && localZ >= 0 && localZ < size);
 
+    if (clusterCells > 1 && tree.type == TREE_JUNGLE_BUSH)
+      continue;
+
+    const int trunkWidth = tree.trunkWidth();
     const int lift = cell.top(localX / width, localZ / width) - tree.y;
-    const int canopyBottom = tree.trunkTop() - tree.canopyRadius + lift;
+    const int canopyBottom = std::max(tree.trunkTop() - tree.canopyHeight(), tree.y) + lift;
     const uint32_t leafTexture = BLOCK_FACE_TEXTURES[tree.shape().leaves].side;
     const uint32_t trunkTexture = BLOCK_FACE_TEXTURES[tree.shape().log].side;
     const TreeBox canopy{
         .minX = localX - tree.canopyRadius,
         .minZ = localZ - tree.canopyRadius,
-        .maxX = localX + tree.canopyRadius + 1,
-        .maxZ = localZ + tree.canopyRadius + 1,
+        .maxX = localX + tree.canopyRadius + trunkWidth,
+        .maxZ = localZ + tree.canopyRadius + trunkWidth,
         .bottom = canopyBottom,
         .top = tree.top() + 1 + lift,
     };
@@ -565,7 +569,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     if (clusterCells == 1)
     {
       TreeBox leaves = canopy;
-      TreeBox trunk{localX, localZ, localX + 1, localZ + 1, tree.y + lift, canopyBottom};
+      TreeBox trunk{localX, localZ, localX + trunkWidth, localZ + trunkWidth, tree.y + lift, canopyBottom};
 
       if (clampBox(leaves, size))
         pushTreeBox(builder, leaves, leafTexture, true, LEAF_UNDERSIDE_AO, AO_OPEN);
@@ -575,15 +579,22 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       continue;
     }
 
-    const std::pair<int, int> key{floorDiv(floorDiv(tree.x, TREE_CELL_SIZE), clusterCells), floorDiv(floorDiv(tree.z, TREE_CELL_SIZE), clusterCells)};
     TreeBox standing = canopy;
 
     standing.bottom = tree.y + lift;
 
+    if (tree.type == TREE_JUNGLE_GIANT)
+    {
+      if (clampBox(standing, size))
+        pushTreeBox(builder, standing, leafTexture, true, TREE_GROUND_AO, AO_OPEN);
+
+      continue;
+    }
+
+    const std::pair<int, int> key{floorDiv(floorDiv(tree.x, TREE_CELL_SIZE), clusterCells), floorDiv(floorDiv(tree.z, TREE_CELL_SIZE), clusterCells)};
     auto [it, inserted] = clusters.try_emplace(key, standing);
 
-    if (inserted)
-      clusterTextures[key] = leafTexture;
+    ++clusterVotes[key][leafTexture];
 
     if (!inserted)
     {
@@ -600,8 +611,11 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
   for (auto &[key, box] : clusters)
   {
+    const auto &votes = clusterVotes[key];
+    const auto winner = std::max_element(votes.begin(), votes.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
+
     if (clampBox(box, size))
-      pushTreeBox(builder, box, clusterTextures[key], true, TREE_GROUND_AO, AO_OPEN);
+      pushTreeBox(builder, box, winner->first, true, TREE_GROUND_AO, AO_OPEN);
   }
 
   ChunkMesh mesh = builder.finish();
