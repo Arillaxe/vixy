@@ -78,6 +78,7 @@ private:
   std::atomic<double> viewerHumidity = 0.0;
   std::atomic<double> viewerJungleWeight = 0.0;
   std::atomic<double> viewerDesertWeight = 0.0;
+  std::atomic<double> viewerColdWeight = 0.0;
   std::mutex statsMutex;
   MeshMemoryStats meshMemoryStats;
 
@@ -143,6 +144,7 @@ public:
         .humidity = viewerHumidity.load(std::memory_order_relaxed),
         .jungleWeight = viewerJungleWeight.load(std::memory_order_relaxed),
         .desertWeight = viewerDesertWeight.load(std::memory_order_relaxed),
+        .coldWeight = viewerColdWeight.load(std::memory_order_relaxed),
     };
   }
 };

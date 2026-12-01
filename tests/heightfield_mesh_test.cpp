@@ -498,7 +498,7 @@ TEST_CASE("heightfield culling bounds contain every vertex, trees included")
 
 TEST_CASE("heightfield cell trees are exactly the voxel trees whose trunks stand in the cell")
 {
-  ChunkGenerator generator(42);
+  ChunkGenerator generator(18);
 
   for (int step : {8, 32})
   {

@@ -21,6 +21,7 @@ enum BlockTexture : uint32_t
   BLOCK_TEXTURE_JUNGLE_LEAVES = 12,
   BLOCK_TEXTURE_CACTUS_TOP = 13,
   BLOCK_TEXTURE_CACTUS_SIDE = 14,
+  BLOCK_TEXTURE_SNOW = 15,
   BLOCK_TEXTURE_COUNT
 };
 
@@ -40,6 +41,7 @@ constexpr std::array<const char *, BLOCK_TEXTURE_COUNT> BLOCK_TEXTURE_PATHS = {
     "textures/jungle leaves.png",
     "textures/cactus top.png",
     "textures/cactus side.png",
+    "textures/snow.png",
 };
 
 enum BlockType : uint32_t
@@ -55,6 +57,7 @@ enum BlockType : uint32_t
   BLOCK_JUNGLE_LOG = 8,
   BLOCK_JUNGLE_LEAVES = 9,
   BLOCK_CACTUS = 10,
+  BLOCK_SNOW = 11,
   BLOCK_TYPE_COUNT
 };
 
@@ -80,6 +83,7 @@ constexpr std::array<BlockFaceTextures, BLOCK_TYPE_COUNT> BLOCK_FACE_TEXTURES = 
     {BLOCK_TEXTURE_JUNGLE_LOG_TOP, BLOCK_TEXTURE_JUNGLE_LOG_TOP, BLOCK_TEXTURE_JUNGLE_LOG, BLOCK_TEXTURE_JUNGLE_LOG},
     {BLOCK_TEXTURE_JUNGLE_LEAVES, BLOCK_TEXTURE_JUNGLE_LEAVES, BLOCK_TEXTURE_JUNGLE_LEAVES, BLOCK_TEXTURE_JUNGLE_LEAVES},
     {BLOCK_TEXTURE_CACTUS_TOP, BLOCK_TEXTURE_CACTUS_TOP, BLOCK_TEXTURE_CACTUS_SIDE, BLOCK_TEXTURE_CACTUS_SIDE},
+    {BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_DIRT},
 }};
 
 constexpr bool isLeafBlock(uint32_t type)
@@ -99,7 +103,7 @@ constexpr bool isOpaqueBlock(uint32_t type)
 
 constexpr bool isTerrainBlock(uint32_t type)
 {
-  return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE || type == BLOCK_SAND;
+  return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE || type == BLOCK_SAND || type == BLOCK_SNOW;
 }
 
 constexpr bool isSolidBlock(uint32_t type)
