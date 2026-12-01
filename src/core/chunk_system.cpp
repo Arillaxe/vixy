@@ -327,12 +327,7 @@ void ChunkSystem::stepWaterFlow()
 
 void ChunkSystem::updateViewerInWater(const glm::vec3 &position)
 {
-  const Voxel *voxel = world.getVoxel(
-      static_cast<int>(std::floor(position.x / VOXEL_SIZE)),
-      static_cast<int>(std::floor(position.y / VOXEL_SIZE)),
-      static_cast<int>(std::floor(position.z / VOXEL_SIZE)));
-
-  viewerInWater.store(voxel && voxel->type == BLOCK_WATER, std::memory_order_relaxed);
+  viewerInWater.store(isPositionInWater(world, position), std::memory_order_relaxed);
 }
 
 void ChunkSystem::updateViewerClimate(const glm::vec3 &position)

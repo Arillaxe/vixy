@@ -123,3 +123,24 @@ void WaterFlow::dropColumn(int chunkX, int chunkZ)
   if (pending.empty())
     budgets.clear();
 }
+
+bool isPositionInWater(World &world, const glm::vec3 &position)
+{
+  const glm::ivec3 voxel{
+      static_cast<int>(std::floor(position.x / VOXEL_SIZE)),
+      static_cast<int>(std::floor(position.y / VOXEL_SIZE)),
+      static_cast<int>(std::floor(position.z / VOXEL_SIZE)),
+  };
+
+  const Voxel *cell = world.getVoxel(voxel.x, voxel.y, voxel.z);
+
+  if (!cell || cell->type != BLOCK_WATER)
+    return false;
+
+  const Voxel *above = world.getVoxel(voxel.x, voxel.y + 1, voxel.z);
+
+  if (above && (above->type == BLOCK_WATER || above->type == BLOCK_ICE))
+    return true;
+
+  return position.y < static_cast<float>((voxel.y + 1) * VOXEL_SIZE) - WATER_SURFACE_DROP;
+}

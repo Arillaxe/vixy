@@ -133,6 +133,8 @@ static const uint BAND_TEXTURE_MASK = 0xff;
 static const uint HEIGHT_MASK = 0x3fff;
 static const uint AO_SHIFT = 30;
 static const uint AO_MASK = 3;
+static const uint LOWERED_WATER_BIT = 1u << 31;
+static const float WATER_SURFACE_DROP = VOXEL_SIZE / 16.0;
 static const float AO_LEVEL_MAX = 3.0;
 static const float AO_MIN_LIGHT = 0.25;
 static const float AO_CURVE = 1.5;
@@ -519,13 +521,17 @@ VSOutput vertMain(ChunkVSInput input) {
     return output;
 }
 
-WaterVSOutput translucentVertex(ChunkVSInput input) {
+WaterVSOutput translucentVertex(ChunkVSInput input, bool lowered) {
     WaterVSOutput output;
     ChunkSurface surface = decodeChunk(input);
+    float2 uv = faceUv(surface.worldPos, surface.uvFace);
+
+    if (lowered)
+        surface.worldPos.y -= WATER_SURFACE_DROP;
 
     output.pos = mul(ubo.proj, mul(ubo.view, float4(surface.worldPos, 1)));
     output.worldPos = surface.worldPos;
-    output.fragTexCoord = faceUv(surface.worldPos, surface.uvFace);
+    output.fragTexCoord = uv;
     output.faceNormal = faceNormals[surface.uvFace];
     output.textureId = input.textureId;
     output.dither = input.dither;
@@ -535,12 +541,12 @@ WaterVSOutput translucentVertex(ChunkVSInput input) {
 
 [shader("vertex")]
 WaterVSOutput waterVertMain(ChunkVSInput input) {
-    return translucentVertex(input);
+    return translucentVertex(input, (input.data & LOWERED_WATER_BIT) != 0);
 }
 
 [shader("vertex")]
 WaterVSOutput iceVertMain(ChunkVSInput input) {
-    return translucentVertex(input);
+    return translucentVertex(input, false);
 }
 
 [shader("vertex")]

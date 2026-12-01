@@ -289,7 +289,7 @@ TEST_CASE("water has no surface under ice and keeps its other faces")
   const ChunkMesh unfrozen = generator.getChunkMesh(open, ChunkBorders{});
 
   CHECK(unfrozen.iceIndexCount == 0);
-  CHECK(unfrozen.waterIndexCount == 6 * 6);
+  CHECK(unfrozen.waterIndexCount == (2 + 4 * 2) * 6);
 }
 
 TEST_CASE("ice to ice faces are culled")
