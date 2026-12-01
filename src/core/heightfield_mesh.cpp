@@ -539,9 +539,8 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
   const int size = CHUNK_SIZE * step;
   const int clusterCells = treeClusterCells(step);
-  const uint32_t leafTexture = BLOCK_FACE_TEXTURES[BLOCK_OAK_LEAVES].side;
-  const uint32_t trunkTexture = BLOCK_FACE_TEXTURES[BLOCK_OAK_LOG].side;
   std::map<std::pair<int, int>, TreeBox> clusters;
+  std::map<std::pair<int, int>, uint32_t> clusterTextures;
 
   for (const Tree &tree : cell.trees)
   {
@@ -551,12 +550,14 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
     assert(localX >= 0 && localX < size && localZ >= 0 && localZ < size);
 
     const int lift = cell.top(localX / width, localZ / width) - tree.y;
-    const int canopyBottom = tree.trunkTop() - TREE_CANOPY_RADIUS + lift;
+    const int canopyBottom = tree.trunkTop() - tree.canopyRadius + lift;
+    const uint32_t leafTexture = BLOCK_FACE_TEXTURES[tree.shape().leaves].side;
+    const uint32_t trunkTexture = BLOCK_FACE_TEXTURES[tree.shape().log].side;
     const TreeBox canopy{
-        .minX = localX - TREE_CANOPY_RADIUS,
-        .minZ = localZ - TREE_CANOPY_RADIUS,
-        .maxX = localX + TREE_CANOPY_RADIUS + 1,
-        .maxZ = localZ + TREE_CANOPY_RADIUS + 1,
+        .minX = localX - tree.canopyRadius,
+        .minZ = localZ - tree.canopyRadius,
+        .maxX = localX + tree.canopyRadius + 1,
+        .maxZ = localZ + tree.canopyRadius + 1,
         .bottom = canopyBottom,
         .top = tree.top() + 1 + lift,
     };
@@ -581,6 +582,9 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
 
     auto [it, inserted] = clusters.try_emplace(key, standing);
 
+    if (inserted)
+      clusterTextures[key] = leafTexture;
+
     if (!inserted)
     {
       TreeBox &box = it->second;
@@ -597,7 +601,7 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
   for (auto &[key, box] : clusters)
   {
     if (clampBox(box, size))
-      pushTreeBox(builder, box, leafTexture, true, TREE_GROUND_AO, AO_OPEN);
+      pushTreeBox(builder, box, clusterTextures[key], true, TREE_GROUND_AO, AO_OPEN);
   }
 
   ChunkMesh mesh = builder.finish();
