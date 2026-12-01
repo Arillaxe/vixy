@@ -153,3 +153,52 @@ TEST_CASE("distant casters toward the light stay inside the caster range and the
     CHECK_FALSE(culler.isVisible(farAwayChunk));
   }
 }
+
+TEST_CASE("cascade schedule draws everything on the first frame")
+{
+  ShadowCascadeSchedule schedule;
+  CHECK(schedule.next(glm::vec3(0, 1, 0)) == SHADOW_ALL_CASCADES);
+}
+
+TEST_CASE("cascade schedule draws near cascades every frame and far cascades staggered")
+{
+  ShadowCascadeSchedule schedule;
+  const glm::vec3 light = shadowLightDirection(glm::vec3(0.3f, 0.8f, 0.2f));
+  schedule.next(light);
+
+  std::array<uint32_t, SHADOW_CASCADE_COUNT> draws{};
+  const uint32_t frames = SHADOW_FAR_CASCADE_INTERVAL * 8;
+
+  for (uint32_t frame = 0; frame < frames; frame++)
+  {
+    const uint32_t mask = schedule.next(light);
+    CHECK((mask & 0b11) == 0b11);
+    CHECK(mask != SHADOW_ALL_CASCADES);
+
+    for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
+      draws[cascade] += (mask >> cascade) & 1u;
+  }
+
+  CHECK(draws[0] == frames);
+  CHECK(draws[1] == frames);
+  CHECK(draws[2] == frames / SHADOW_FAR_CASCADE_INTERVAL);
+  CHECK(draws[3] == frames / SHADOW_FAR_CASCADE_INTERVAL);
+}
+
+TEST_CASE("cascade schedule redraws everything when the light steps or after invalidate")
+{
+  ShadowCascadeSchedule schedule;
+  const glm::vec3 light = shadowLightDirection(glm::vec3(0.3f, 0.8f, 0.2f));
+  const glm::vec3 stepped = shadowLightDirection(glm::vec3(0.3f, 0.7f, 0.2f));
+  REQUIRE(light != stepped);
+
+  schedule.next(light);
+  CHECK(schedule.next(stepped) == SHADOW_ALL_CASCADES);
+
+  for (uint32_t frame = 0; frame < SHADOW_FAR_CASCADE_INTERVAL; frame++)
+    CHECK(schedule.next(stepped) != SHADOW_ALL_CASCADES);
+
+  schedule.invalidate();
+  CHECK(schedule.next(stepped) == SHADOW_ALL_CASCADES);
+  CHECK(schedule.next(stepped) != SHADOW_ALL_CASCADES);
+}

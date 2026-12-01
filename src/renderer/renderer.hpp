@@ -97,6 +97,8 @@ private:
   vk::raii::Sampler sampler;
   DayCycle dayCycle;
   bool shadowsEnabled = true;
+  ShadowCascadeSchedule shadowSchedule;
+  ShadowCascades renderedCascades{};
   bool underwater = false;
   std::chrono::steady_clock::time_point lastFrameTime = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
@@ -114,8 +116,8 @@ private:
   void applyMeshMessages();
   void updateFades();
   void releaseSlot(uint32_t slot, const MeshAllocation &allocation);
-  void recordCulling(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades);
-  void recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades);
+  void recordCulling(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades, uint32_t cascadeMask);
+  void recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades, uint32_t cascadeMask);
   void bindShadowMap();
   UniformBufferObject buildUniforms(const SkyState &sky, const ShadowCascades &cascades, float deltaSeconds);
   void drawTimeGUI();
