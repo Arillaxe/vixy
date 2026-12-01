@@ -7,6 +7,10 @@
       "type": "cppdbg",
       "request": "launch",
       "cwd": "${workspaceFolder}",
+      "symbolLoadInfo": {
+        "loadAll": false,
+        "exceptionList": ""
+      },
       "environment": [
         {
           "name": "_NO_DEBUG_HEAP",
