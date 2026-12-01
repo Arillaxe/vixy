@@ -27,6 +27,11 @@ constexpr uint32_t NO_SLOT = UINT32_MAX;
 constexpr float LOD_FADE_SECONDS = 0.6f;
 constexpr float MAX_DAY_STEP_SECONDS = 0.25f;
 constexpr float TIME_WINDOW_MARGIN = 10.0f;
+constexpr float FRAME_GRAPH_MIN_SCALE_MS = 33.3f;
+constexpr float FRAME_GRAPH_WIDTH = 360.0f;
+constexpr float FRAME_GRAPH_HEIGHT = 60.0f;
+constexpr size_t FRAME_GRAPH_BUCKETS = 360;
+constexpr double FRAME_GRAPH_REFRESH_SECONDS = 0.1;
 constexpr float ANIMATION_TIME_WRAP = 3600.0f;
 constexpr glm::vec3 UNDERWATER_FOG_COLOR{0.04f, 0.17f, 0.30f};
 constexpr float UNDERWATER_FOG_MIN_BRIGHTNESS = 0.08f;
@@ -691,7 +696,9 @@ UniformBufferObject Renderer::buildUniforms(const SkyState &sky, const ShadowCas
 void Renderer::render()
 {
 	static bool first[MAX_FRAMES_IN_FLIGHT] = {true, true};
-	auto start = std::chrono::high_resolution_clock::now();
+	const auto start = std::chrono::steady_clock::now();
+	const float frameMs = lastRenderStart ? std::chrono::duration<float, std::milli>(start - *lastRenderStart).count() : 0.0f;
+	lastRenderStart = start;
 
 	gpuSynchronization[frameIndex].waitDrawFence();
 
@@ -716,6 +723,7 @@ void Renderer::render()
 	}
 
 	uint32_t imageIndex = gpuSwapchain.acquireNextImage(frameIndex);
+	const auto workStart = std::chrono::steady_clock::now();
 	auto &commandBuffer = commandBuffers[frameIndex];
 
 	commandBuffer.reset();
@@ -958,9 +966,20 @@ void Renderer::render()
 	first[frameIndex] = false;
 	frameIndex = (frameIndex + 1) % MAX_FRAMES_IN_FLIGHT;
 
-	auto end = std::chrono::high_resolution_clock::now();
+	const auto end = std::chrono::steady_clock::now();
 
-	cpuMs = std::chrono::duration<double, std::milli>(end - start).count();
+	cpuMs = std::chrono::duration<double, std::milli>(end - workStart).count();
+
+	if (frameMs > 0.0f)
+	{
+		lastFrameSample = FrameSample{
+				.time = std::chrono::duration<double>(start - startTime).count(),
+				.frameMs = frameMs,
+				.cpuMs = static_cast<float>(cpuMs),
+				.gpuMs = static_cast<float>(gpuMs),
+		};
+		frameHistory.push(lastFrameSample);
+	}
 }
 
 void Renderer::waitIdle()
@@ -971,8 +990,9 @@ void Renderer::waitIdle()
 void Renderer::drawGUI()
 {
 	ImGui::Begin("Stats", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs);
-	ImGui::Text("CPU frame: %.2fms", cpuMs);
+	ImGui::Text("CPU work: %.2fms", cpuMs);
 	ImGui::Text("GPU frame: %.2fms", gpuMs);
+	drawFrameTimeGraph();
 	ImGui::Text("Chunks loaded: %zu", chunkMeshesAllocations.size());
 	ImGui::Text("Mesh queue size: %u", meshQueueSize);
 	ImGui::Text("Triangles: %u", totalIndices / 3);
@@ -983,6 +1003,28 @@ void Renderer::drawGUI()
 	ImGui::End();
 
 	drawTimeGUI();
+}
+
+void Renderer::drawFrameTimeGraph()
+{
+	const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
+
+	if (now - frameSnapshotTime >= FRAME_GRAPH_REFRESH_SECONDS)
+	{
+		frameSnapshot = frameHistory.snapshot(FRAME_GRAPH_BUCKETS);
+		frameSnapshotTime = now;
+	}
+
+	const FrameSummary &frame = frameSnapshot.frame;
+	const FrameSummary &cpu = frameSnapshot.cpu;
+	const FrameSummary &gpu = frameSnapshot.gpu;
+	const float scale = std::max(frame.worstMs, FRAME_GRAPH_MIN_SCALE_MS);
+	const ImVec2 size(FRAME_GRAPH_WIDTH, FRAME_GRAPH_HEIGHT);
+
+	ImGui::Text("Last %.0f s: frame median %.2f ms, worst %.2f ms (%.0f fps)", FRAME_HISTORY_SECONDS, frame.medianMs, frame.worstMs, frame.medianMs > 0.0f ? 1000.0f / frame.medianMs : 0.0f);
+	ImGui::Text("CPU work median %.2f ms, worst %.2f ms; GPU median %.2f ms, worst %.2f ms", cpu.medianMs, cpu.worstMs, gpu.medianMs, gpu.worstMs);
+	ImGui::PlotLines("Frame", frameSnapshot.frameMax.data(), static_cast<int>(frameSnapshot.frameMax.size()), 0, nullptr, 0.0f, scale, size);
+	ImGui::PlotLines("GPU", frameSnapshot.gpuMax.data(), static_cast<int>(frameSnapshot.gpuMax.size()), 0, nullptr, 0.0f, scale, size);
 }
 
 void Renderer::drawTimeGUI()

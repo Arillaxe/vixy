@@ -21,6 +21,7 @@
 #include <renderer/ubo.hpp>
 #include <core/sky.hpp>
 #include <core/shadow_cascades.hpp>
+#include <core/frame_stats.hpp>
 
 struct ChunkDrawEntry
 {
@@ -71,6 +72,11 @@ private:
   MeshMemoryStats meshMemoryStats;
   double cpuMs = 0.0;
   double gpuMs = 0.0;
+  FrameTimeHistory frameHistory{FRAME_HISTORY_SECONDS};
+  FrameSample lastFrameSample;
+  FrameTimeSnapshot frameSnapshot;
+  double frameSnapshotTime = -1.0;
+  std::optional<std::chrono::steady_clock::time_point> lastRenderStart;
   uint32_t frameIndex = 0;
   vk::raii::Buffer vertexBuffer;
   vk::raii::DeviceMemory vertexBufferMemory;
@@ -113,6 +119,7 @@ private:
   void bindShadowMap();
   UniformBufferObject buildUniforms(const SkyState &sky, const ShadowCascades &cascades, float deltaSeconds);
   void drawTimeGUI();
+  void drawFrameTimeGraph();
   void memoryBarrier(
       vk::raii::CommandBuffer &commandBuffer,
       vk::PipelineStageFlags2 srcStageMask,
@@ -135,6 +142,10 @@ public:
   void drawGUI();
   void setMeshMemoryStats(const MeshMemoryStats &stats) { meshMemoryStats = stats; }
   void setUnderwater(bool value) { underwater = value; }
+  void setShadowsEnabled(bool value) { shadowsEnabled = value; }
+  const FrameSample &getLastFrameSample() const { return lastFrameSample; }
+  uint32_t getMeshQueueSize() const { return meshQueueSize; }
+  size_t getLoadedMeshCount() const { return chunkMeshesAllocations.size(); }
 };
 
 #endif // RENDERER_HPP

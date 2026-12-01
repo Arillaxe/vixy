@@ -13,6 +13,8 @@
 #include <thread>
 #include <core/chunk_system.hpp>
 #include <renderer/mesh_allocator.hpp>
+#include <bench.hpp>
+#include <optional>
 
 class App
 {
@@ -31,6 +33,7 @@ private:
 
   Renderer renderer;
   ChunkSystem chunkSystem;
+  std::optional<Bench> bench = Bench::fromEnvironment();
 
 public:
   App()
@@ -101,6 +104,7 @@ public:
     {
       window.pollEvents();
       input.pollEvents();
+      updateBench();
       chunkSystem.rethrowIfFailed();
       chunkSystem.setViewerPosition(camera.position);
       renderer.setMeshMemoryStats(chunkSystem.getMeshMemoryStats());
@@ -111,6 +115,18 @@ public:
 
     shutdown();
     chunkSystem.rethrowIfFailed();
+  }
+
+  void updateBench()
+  {
+    if (!bench)
+      return;
+
+    bench->update(camera, renderer.getLastFrameSample(), renderer.getMeshQueueSize(), renderer.getLoadedMeshCount());
+    renderer.setShadowsEnabled(bench->shadowsEnabled());
+
+    if (bench->isFinished())
+      glfwSetWindowShouldClose(window.getGLFWWindowHandle(), true);
   }
 
   void shutdown()
