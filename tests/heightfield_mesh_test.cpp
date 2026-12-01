@@ -346,7 +346,7 @@ TEST_CASE("face index groups hold only quads facing that direction")
     total += mesh.faceIndexCounts[face];
   }
 
-  CHECK(total + mesh.waterIndexCount == mesh.indices.size());
+  CHECK(total + mesh.waterIndexCount + mesh.iceIndexCount == mesh.indices.size());
   CHECK(mesh.faceIndexCounts[3] == 0);
 }
 

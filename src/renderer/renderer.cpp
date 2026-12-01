@@ -18,11 +18,13 @@ constexpr uint32_t MAX_CHUNK_SLOTS = 100000;
 constexpr uint32_t MAX_DRAW_COUNT = MAX_CHUNK_SLOTS * MAX_DRAWS_PER_CHUNK;
 constexpr uint32_t SHADOW_MAX_DRAW_COUNT = 65536;
 constexpr uint32_t WATER_MAX_DRAW_COUNT = MAX_CHUNK_SLOTS;
+constexpr uint32_t ICE_MAX_DRAW_COUNT = MAX_CHUNK_SLOTS;
 constexpr uint32_t CAMERA_PASS = 0;
 constexpr uint32_t WATER_PASS = 1;
-constexpr uint32_t SHADOW_PASS_BASE = 2;
+constexpr uint32_t ICE_PASS = 2;
+constexpr uint32_t SHADOW_PASS_BASE = 3;
 constexpr uint32_t CULL_PASS_COUNT = SHADOW_PASS_BASE + SHADOW_CASCADE_COUNT;
-constexpr uint32_t FRAME_DRAW_COUNT = MAX_DRAW_COUNT + WATER_MAX_DRAW_COUNT + SHADOW_MAX_DRAW_COUNT * SHADOW_CASCADE_COUNT;
+constexpr uint32_t FRAME_DRAW_COUNT = MAX_DRAW_COUNT + WATER_MAX_DRAW_COUNT + ICE_MAX_DRAW_COUNT + SHADOW_MAX_DRAW_COUNT * SHADOW_CASCADE_COUNT;
 constexpr uint32_t NO_SLOT = UINT32_MAX;
 constexpr float LOD_FADE_SECONDS = 0.6f;
 constexpr float MAX_DAY_STEP_SECONDS = 0.25f;
@@ -64,8 +66,11 @@ namespace
 		if (pass >= WATER_PASS)
 			base += MAX_DRAW_COUNT;
 
+		if (pass >= ICE_PASS)
+			base += WATER_MAX_DRAW_COUNT;
+
 		if (pass >= SHADOW_PASS_BASE)
-			base += WATER_MAX_DRAW_COUNT + (pass - SHADOW_PASS_BASE) * SHADOW_MAX_DRAW_COUNT;
+			base += ICE_MAX_DRAW_COUNT + (pass - SHADOW_PASS_BASE) * SHADOW_MAX_DRAW_COUNT;
 
 		return FRAME_DRAW_COUNT * frameIndex + base;
 	}
@@ -75,7 +80,10 @@ namespace
 		if (pass == CAMERA_PASS)
 			return MAX_DRAW_COUNT;
 
-		return pass == WATER_PASS ? WATER_MAX_DRAW_COUNT : SHADOW_MAX_DRAW_COUNT;
+		if (pass == WATER_PASS)
+			return WATER_MAX_DRAW_COUNT;
+
+		return pass == ICE_PASS ? ICE_MAX_DRAW_COUNT : SHADOW_MAX_DRAW_COUNT;
 	}
 
 	uint32_t passCountIndex(uint32_t frameIndex, uint32_t pass)
@@ -387,6 +395,7 @@ void Renderer::applyMeshMessages()
 				.dither = fadeIn ? 0.0f : 1.0f,
 				.waterIndexCount = allocation.waterIndexCount,
 				.biomeCorners = {load->biomeCorners[0], load->biomeCorners[1], load->biomeCorners[2]},
+				.iceIndexCount = allocation.iceIndexCount,
 		};
 
 		if (slot != NO_SLOT)
@@ -520,6 +529,7 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const Shado
 
 	dispatchPass(CAMERA_PASS, cameraCuller, camera.position, CULL_MODE_CAMERA);
 	dispatchPass(WATER_PASS, cameraCuller, camera.position, CULL_MODE_WATER);
+	dispatchPass(ICE_PASS, cameraCuller, camera.position, CULL_MODE_ICE);
 
 	for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
 	{
@@ -959,6 +969,15 @@ void Renderer::render()
 			*drawCountBuffer,
 			sizeof(uint32_t) * passCountIndex(frameIndex, WATER_PASS),
 			WATER_MAX_DRAW_COUNT,
+			sizeof(vk::DrawIndexedIndirectCommand));
+
+	commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, mainPipeline.getIcePipeline());
+	commandBuffer.drawIndexedIndirectCount(
+			*indirectBuffer,
+			DRAW_COMMAND_SIZE * passDrawBase(frameIndex, ICE_PASS),
+			*drawCountBuffer,
+			sizeof(uint32_t) * passCountIndex(frameIndex, ICE_PASS),
+			ICE_MAX_DRAW_COUNT,
 			sizeof(vk::DrawIndexedIndirectCommand));
 
 	if (cloudsEnabled && !underwater)

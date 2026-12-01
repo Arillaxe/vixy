@@ -1,10 +1,11 @@
 #include <core/chunk_workers.hpp>
 #include <core/heightfield_mesh.hpp>
 #include <core/thread_priority.hpp>
+#include <core/math.hpp>
 
 namespace
 {
-  ChunkBorders getCoarseBorders(const Heightmap &heightmap, int chunkY, int step, const Chunk *above, const Chunk *below)
+  ChunkBorders getCoarseBorders(const ChunkGenerator &generator, const LodCell &cell, const Heightmap &heightmap, int chunkY, int step, const Chunk *above, const Chunk *below)
   {
     ChunkBorders borders{};
 
@@ -57,6 +58,32 @@ namespace
       }
     }
 
+    const int iceCell = waterTopCell(step);
+
+    if (floorDiv(iceCell, CHUNK_SIZE) == chunkY)
+    {
+      const int iceY = iceCell - chunkY * CHUNK_SIZE;
+
+      auto iceAt = [&](int x, int z)
+      {
+        return heightmap.at(x, z) < iceCell && generator.isIceColumn(cell.x * CHUNK_SIZE * step + step / 2 + x * step, cell.z * CHUNK_SIZE * step + step / 2 + z * step);
+      };
+
+      for (int k = 0; k < CHUNK_SIZE; k++)
+      {
+        const uint16_t bit = static_cast<uint16_t>(1u << k);
+
+        if (iceAt(CHUNK_SIZE, k))
+          borders.ice[FACE_POS_X][iceY] |= bit;
+        if (iceAt(-1, k))
+          borders.ice[FACE_NEG_X][iceY] |= bit;
+        if (iceAt(k, CHUNK_SIZE))
+          borders.ice[FACE_POS_Z][k] |= static_cast<uint16_t>(1u << iceY);
+        if (iceAt(k, -1))
+          borders.ice[FACE_NEG_Z][k] |= static_cast<uint16_t>(1u << iceY);
+      }
+    }
+
     for (int x = -1; x <= CHUNK_SIZE; x++)
     {
       for (int z = -1; z <= CHUNK_SIZE; z++)
@@ -73,7 +100,7 @@ namespace
 
           const Chunk *neighbor = !inside ? nullptr : y < 0 ? below
                                                             : above;
-          const bool occluded = neighbor ? isSolidBlock(neighbor->voxels[x * CHUNK_SIZE * CHUNK_SIZE + (y < 0 ? CHUNK_SIZE - 1 : 0) * CHUNK_SIZE + z].type)
+          const bool occluded = neighbor ? isAoOccluderBlock(neighbor->voxels[x * CHUNK_SIZE * CHUNK_SIZE + (y < 0 ? CHUNK_SIZE - 1 : 0) * CHUNK_SIZE + z].type)
                                          : chunkY * CHUNK_SIZE + y <= height;
 
           if (occluded)
@@ -128,7 +155,7 @@ namespace
     for (Chunk &chunk : chunks)
     {
       const int y = chunk.pos.y;
-      meshes.push_back({y, meshGenerator.getChunkMesh(chunk, getCoarseBorders(heightmap, y, step, chunkAt(y + 1), chunkAt(y - 1)), smoothHeights)});
+      meshes.push_back({y, meshGenerator.getChunkMesh(chunk, getCoarseBorders(generator, cell, heightmap, y, step, chunkAt(y + 1), chunkAt(y - 1)), smoothHeights)});
     }
 
     return meshes;

@@ -68,6 +68,7 @@ MainPipeline::MainPipeline(GpuContext &context, GpuSwapchain &swapchain, GpuReso
   skyPipeline = createSkyPipeline();
   shadowPipeline = createShadowPipeline();
   waterPipeline = createWaterPipeline();
+  icePipeline = createIcePipeline();
   cloudPipeline = createCloudPipeline();
 }
 
@@ -132,6 +133,17 @@ vk::raii::Pipeline MainPipeline::createWaterPipeline()
   return buildPipeline(chunkVertexInput(false), {
                                                .vertexEntry = "waterVertMain",
                                                .fragmentEntry = "waterFragMain",
+                                               .depthWrite = false,
+                                               .cullMode = vk::CullModeFlagBits::eNone,
+                                               .blend = true,
+                                           });
+}
+
+vk::raii::Pipeline MainPipeline::createIcePipeline()
+{
+  return buildPipeline(chunkVertexInput(false), {
+                                               .vertexEntry = "iceVertMain",
+                                               .fragmentEntry = "iceFragMain",
                                                .depthWrite = false,
                                                .cullMode = vk::CullModeFlagBits::eNone,
                                                .blend = true,

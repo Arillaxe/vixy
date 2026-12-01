@@ -91,6 +91,9 @@ namespace
   constexpr double SNOW_EDGE_OFFSET = 31000.77;
   constexpr double SNOW_GROUND_WEIGHT = 0.5;
   constexpr double SNOW_COLUMN_MIN_WEIGHT = SNOW_GROUND_WEIGHT - BIOME_EDGE_AMPLITUDE;
+  constexpr double ICE_EDGE_FREQUENCY = 0.23;
+  constexpr double ICE_EDGE_OFFSET = 33000.29;
+  constexpr double ICE_WEIGHT = 0.6;
 
   constexpr int DIRT_DEPTH = 3;
 
@@ -778,6 +781,21 @@ bool ChunkGenerator::isSnowColumn(int x, int z) const
   return weight + edge * BIOME_EDGE_AMPLITUDE > SNOW_GROUND_WEIGHT;
 }
 
+bool ChunkGenerator::isIceColumn(int x, int z) const
+{
+  const double weight = smoothstep(COLD_TEMPERATURE_LOW, COLD_TEMPERATURE_HIGH, -temperatureAt(x, z));
+
+  if (weight <= ICE_WEIGHT - BIOME_EDGE_AMPLITUDE)
+    return false;
+
+  if (weight > ICE_WEIGHT + BIOME_EDGE_AMPLITUDE)
+    return true;
+
+  const double edge = perlin.noise2D(x * ICE_EDGE_FREQUENCY + ICE_EDGE_OFFSET, z * ICE_EDGE_FREQUENCY + ICE_EDGE_OFFSET);
+
+  return weight + edge * BIOME_EDGE_AMPLITUDE > ICE_WEIGHT;
+}
+
 double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient) const
 {
   double slope = std::sqrt(gradient.x * gradient.x + gradient.z * gradient.z);
@@ -1067,6 +1085,7 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
   cell.tops.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
   cell.desert.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
   cell.snow.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
+  cell.ice.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
 
   for (int columnX = -1; columnX <= HEIGHTFIELD_COLUMNS; ++columnX)
   {
@@ -1076,9 +1095,12 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
       const int sampleZ = originZ + columnZ * width + HEIGHTFIELD_SAMPLE_OFFSET;
       const int height = sampler.height(sampleX, sampleZ);
 
-      cell.tops[HeightfieldCell::index(columnX, columnZ)] = quantizeSurfaceTop(height, width);
+      const int top = quantizeSurfaceTop(height, width);
+
+      cell.tops[HeightfieldCell::index(columnX, columnZ)] = top;
       cell.desert[HeightfieldCell::index(columnX, columnZ)] = isDesertColumn(sampleX, sampleZ) ? 1 : 0;
       cell.snow[HeightfieldCell::index(columnX, columnZ)] = isSnowColumn(sampleX, sampleZ) ? 1 : 0;
+      cell.ice[HeightfieldCell::index(columnX, columnZ)] = top < WATER_LEVEL && isIceColumn(sampleX, sampleZ) ? 1 : 0;
     }
   }
 
@@ -1415,6 +1437,8 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
   chunk.pos = {chunkX, chunkY, chunkZ};
 
   int chunkBottom = chunkY * CHUNK_SIZE;
+  const int iceCell = waterTopCell(step);
+  const bool holdsIceCell = floorDiv(iceCell, CHUNK_SIZE) == chunkY;
 
   for (int localX = 0; localX < CHUNK_SIZE; ++localX)
   {
@@ -1435,6 +1459,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
       const bool snow = !rocky && !desert && !beach && isSnowColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
       const BlockType surface = desert || beach ? BLOCK_SAND : snow ? BLOCK_SNOW : BLOCK_GRASS;
       const BlockType subsurface = desert ? BLOCK_SAND : BLOCK_DIRT;
+      const bool frozen = holdsIceCell && worldHeight < iceCell && isIceColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
 
       for (int localY = 0; localY < CHUNK_SIZE; ++localY)
       {
@@ -1444,7 +1469,8 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
 
         if (worldY > worldHeight)
         {
-          voxel.type = isWaterCell(worldY, step) ? BLOCK_WATER : BLOCK_AIR;
+          voxel.type = !isWaterCell(worldY, step) ? BLOCK_AIR : frozen && worldY == iceCell ? BLOCK_ICE
+                                                                                         : BLOCK_WATER;
 
           if (voxel.type != BLOCK_AIR)
             ++chunk.voxelCount;

@@ -34,6 +34,13 @@ namespace
   constexpr uint32_t LEAF_UNDERSIDE_AO = 2;
   constexpr int CACTUS_MAX_CLUSTER_CELLS = 2;
 
+  enum class QuadKind
+  {
+    Solid,
+    Water,
+    Ice,
+  };
+
   using CornerAo = std::array<uint32_t, 4>;
 
   constexpr CornerAo OPEN_AO = {AO_OPEN, AO_OPEN, AO_OPEN, AO_OPEN};
@@ -76,16 +83,18 @@ namespace
     std::vector<ChunkVertex> vertices;
     std::array<std::vector<uint32_t>, DIRECTION_COUNT> indices;
     std::vector<uint32_t> waterIndices;
+    std::vector<uint32_t> iceIndices;
     float minHeight = 0.0f;
     float maxHeight = 0.0f;
     bool hasHeight = false;
 
   public:
-    void quad(uint32_t direction, const std::array<ChunkVertex, 4> &corners, const std::array<glm::vec3, 3> &positions, const std::array<float, 4> &heights, bool water = false)
+    void quad(uint32_t direction, const std::array<ChunkVertex, 4> &corners, const std::array<glm::vec3, 3> &positions, const std::array<float, 4> &heights, QuadKind kind = QuadKind::Solid)
     {
       const uint32_t base = static_cast<uint32_t>(vertices.size());
       const glm::vec3 winding = glm::cross(positions[2] - positions[0], positions[1] - positions[0]);
-      std::vector<uint32_t> &bucket = water ? waterIndices : indices[direction];
+      std::vector<uint32_t> &bucket = kind == QuadKind::Water ? waterIndices : kind == QuadKind::Ice ? iceIndices
+                                                                                            : indices[direction];
       const bool flip = flipsQuadDiagonal(
           ChunkVertex::ao(corners[0].textureId),
           ChunkVertex::ao(corners[1].textureId),
@@ -131,6 +140,9 @@ namespace
 
       mesh.waterIndexCount = static_cast<uint32_t>(waterIndices.size());
       mesh.indices.insert(mesh.indices.end(), waterIndices.begin(), waterIndices.end());
+
+      mesh.iceIndexCount = static_cast<uint32_t>(iceIndices.size());
+      mesh.indices.insert(mesh.indices.end(), iceIndices.begin(), iceIndices.end());
 
       mesh.minY = minHeight * VOXEL_SIZE;
       mesh.maxY = maxHeight * VOXEL_SIZE;
@@ -346,58 +358,66 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
   }
 
   std::array<bool, N * N> waterMerged{};
-  const uint32_t waterTexture = BLOCK_FACE_TEXTURES[BLOCK_WATER].top;
   const float waterHeight = static_cast<float>(WATER_LEVEL);
 
-  auto isWaterColumn = [&](int x, int z)
+  auto emitWaterTops = [&](QuadKind kind)
   {
-    return !waterMerged[x * N + z] && cell.top(x, z) < WATER_LEVEL;
+    const bool ice = kind == QuadKind::Ice;
+    const uint32_t texture = BLOCK_FACE_TEXTURES[ice ? BLOCK_ICE : BLOCK_WATER].top;
+
+    auto isFlatColumn = [&](int x, int z)
+    {
+      return !waterMerged[x * N + z] && cell.top(x, z) < WATER_LEVEL && cell.isIce(x, z) == ice;
+    };
+
+    for (int x = 0; x < N; ++x)
+    {
+      for (int z = 0; z < N; ++z)
+      {
+        if (!isFlatColumn(x, z))
+          continue;
+
+        int endZ = z + 1;
+
+        while (endZ < N && isFlatColumn(x, endZ))
+          ++endZ;
+
+        int endX = x + 1;
+
+        while (endX < N)
+        {
+          bool rowMatches = true;
+
+          for (int k = z; k < endZ && rowMatches; ++k)
+            rowMatches = isFlatColumn(endX, k);
+
+          if (!rowMatches)
+            break;
+
+          ++endX;
+        }
+
+        for (int i = x; i < endX; ++i)
+        {
+          for (int k = z; k < endZ; ++k)
+            waterMerged[i * N + k] = true;
+        }
+
+        builder.quad(
+            POS_Y,
+            {vertex({x, z}, POS_Y, texture, 0, WATER_LEVEL, AO_OPEN),
+             vertex({endX, z}, POS_Y, texture, 0, WATER_LEVEL, AO_OPEN),
+             vertex({x, endZ}, POS_Y, texture, 0, WATER_LEVEL, AO_OPEN),
+             vertex({endX, endZ}, POS_Y, texture, 0, WATER_LEVEL, AO_OPEN)},
+            {glm::vec3(x, waterHeight, z), glm::vec3(endX, waterHeight, z), glm::vec3(x, waterHeight, endZ)},
+            {waterHeight, waterHeight, waterHeight, waterHeight},
+            kind);
+      }
+    }
   };
 
-  for (int x = 0; x < N; ++x)
-  {
-    for (int z = 0; z < N; ++z)
-    {
-      if (!isWaterColumn(x, z))
-        continue;
-
-      int endZ = z + 1;
-
-      while (endZ < N && isWaterColumn(x, endZ))
-        ++endZ;
-
-      int endX = x + 1;
-
-      while (endX < N)
-      {
-        bool rowMatches = true;
-
-        for (int k = z; k < endZ && rowMatches; ++k)
-          rowMatches = isWaterColumn(endX, k);
-
-        if (!rowMatches)
-          break;
-
-        ++endX;
-      }
-
-      for (int i = x; i < endX; ++i)
-      {
-        for (int k = z; k < endZ; ++k)
-          waterMerged[i * N + k] = true;
-      }
-
-      builder.quad(
-          POS_Y,
-          {vertex({x, z}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN),
-           vertex({endX, z}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN),
-           vertex({x, endZ}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN),
-           vertex({endX, endZ}, POS_Y, waterTexture, 0, WATER_LEVEL, AO_OPEN)},
-          {glm::vec3(x, waterHeight, z), glm::vec3(endX, waterHeight, z), glm::vec3(x, waterHeight, endZ)},
-          {waterHeight, waterHeight, waterHeight, waterHeight},
-          true);
-    }
-  }
+  emitWaterTops(QuadKind::Water);
+  emitWaterTops(QuadKind::Ice);
 
   const uint32_t stoneTexture = BLOCK_FACE_TEXTURES[BLOCK_STONE].side;
 

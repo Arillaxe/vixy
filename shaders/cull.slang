@@ -4,6 +4,7 @@ static const float CHUNK_SIZE = 16.0;
 static const uint MODE_CAMERA = 0;
 static const uint MODE_DIRECTIONAL = 1;
 static const uint MODE_WATER = 2;
+static const uint MODE_ICE = 3;
 
 struct ChunkCullData {
     float4 originScale;
@@ -17,7 +18,7 @@ struct ChunkCullData {
     uint biomeJungle;
     uint biomeDesert;
     uint biomeCold;
-    uint padding;
+    uint iceIndexCount;
 };
 
 struct ChunkInstance {
@@ -98,38 +99,44 @@ void cullMain(uint3 threadId : SV_DispatchThreadID) {
     if (!isVisible(boundsMin, boundsMax))
         return;
 
-    if (push.mode == MODE_WATER) {
-        if (chunk.waterIndexCount == 0)
+    if (push.mode == MODE_WATER || push.mode == MODE_ICE) {
+        bool ice = push.mode == MODE_ICE;
+        uint rangeCount = ice ? chunk.iceIndexCount : chunk.waterIndexCount;
+
+        if (rangeCount == 0)
             return;
 
-        uint waterFirst = chunk.firstIndex;
+        uint rangeFirst = chunk.firstIndex;
 
         for (uint face = 0; face < FACE_COUNT; face++)
-            waterFirst += chunk.faceIndexCounts[face];
+            rangeFirst += chunk.faceIndexCounts[face];
 
-        uint waterDraw;
-        InterlockedAdd(counts[push.countIndex], 1, waterDraw);
+        if (ice)
+            rangeFirst += chunk.waterIndexCount;
 
-        if (waterDraw >= push.maxDraws)
+        uint rangeDraw;
+        InterlockedAdd(counts[push.countIndex], 1, rangeDraw);
+
+        if (rangeDraw >= push.maxDraws)
             return;
 
-        uint waterOutput = push.outputBase + waterDraw;
+        uint rangeOutput = push.outputBase + rangeDraw;
 
-        ChunkInstance waterInstance;
-        waterInstance.originScale = chunk.originScale;
-        waterInstance.dither = chunk.dither;
-        waterInstance.biomeJungle = chunk.biomeJungle;
-        waterInstance.biomeDesert = chunk.biomeDesert;
-        waterInstance.biomeCold = chunk.biomeCold;
-        instances[waterOutput] = waterInstance;
+        ChunkInstance rangeInstance;
+        rangeInstance.originScale = chunk.originScale;
+        rangeInstance.dither = chunk.dither;
+        rangeInstance.biomeJungle = chunk.biomeJungle;
+        rangeInstance.biomeDesert = chunk.biomeDesert;
+        rangeInstance.biomeCold = chunk.biomeCold;
+        instances[rangeOutput] = rangeInstance;
 
-        DrawCommand waterCommand;
-        waterCommand.indexCount = chunk.waterIndexCount;
-        waterCommand.instanceCount = 1;
-        waterCommand.firstIndex = waterFirst;
-        waterCommand.vertexOffset = chunk.vertexOffset;
-        waterCommand.firstInstance = waterOutput;
-        commands[waterOutput] = waterCommand;
+        DrawCommand rangeCommand;
+        rangeCommand.indexCount = rangeCount;
+        rangeCommand.instanceCount = 1;
+        rangeCommand.firstIndex = rangeFirst;
+        rangeCommand.vertexOffset = chunk.vertexOffset;
+        rangeCommand.firstInstance = rangeOutput;
+        commands[rangeOutput] = rangeCommand;
         return;
     }
 

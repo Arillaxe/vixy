@@ -23,6 +23,7 @@ private:
   vk::raii::Pipeline skyPipeline = nullptr;
   vk::raii::Pipeline shadowPipeline = nullptr;
   vk::raii::Pipeline waterPipeline = nullptr;
+  vk::raii::Pipeline icePipeline = nullptr;
   vk::raii::Pipeline cloudPipeline = nullptr;
 
   vk::raii::Pipeline buildPipeline(const vk::PipelineVertexInputStateCreateInfo &vertexInputInfo, const PipelineVariant &variant);
@@ -31,6 +32,7 @@ private:
   vk::raii::Pipeline createSkyPipeline();
   vk::raii::Pipeline createShadowPipeline();
   vk::raii::Pipeline createWaterPipeline();
+  vk::raii::Pipeline createIcePipeline();
   vk::raii::Pipeline createCloudPipeline();
 
 protected:
@@ -46,6 +48,7 @@ public:
   vk::raii::Pipeline &getSkyPipeline() { return skyPipeline; }
   vk::raii::Pipeline &getShadowPipeline() { return shadowPipeline; }
   vk::raii::Pipeline &getWaterPipeline() { return waterPipeline; }
+  vk::raii::Pipeline &getIcePipeline() { return icePipeline; }
   vk::raii::Pipeline &getCloudPipeline() { return cloudPipeline; }
 };
 
