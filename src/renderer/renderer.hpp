@@ -13,6 +13,7 @@
 #include <core/camera.hpp>
 #include <core/thread_queue.hpp>
 #include <core/chunk_mesh.hpp>
+#include <core/chunk_generator.hpp>
 #include <unordered_map>
 #include <renderer/gui.hpp>
 #include <renderer/mesh_allocator.hpp>
@@ -74,6 +75,7 @@ private:
   uint32_t meshQueueSize = 0;
   uint32_t totalIndices = 0;
   MeshMemoryStats meshMemoryStats;
+  Climate viewerClimate{};
   double cpuMs = 0.0;
   double gpuMs = 0.0;
   FrameTimeHistory frameHistory{FRAME_HISTORY_SECONDS};
@@ -156,6 +158,7 @@ public:
   void drawGUI();
   void setMeshMemoryStats(const MeshMemoryStats &stats) { meshMemoryStats = stats; }
   void setUnderwater(bool value) { underwater = value; }
+  void setViewerClimate(const Climate &climate) { viewerClimate = climate; }
   void setShadowsEnabled(bool value) { shadowsEnabled = value; }
   const FrameSample &getLastFrameSample() const { return lastFrameSample; }
   uint32_t getMeshQueueSize() const { return meshQueueSize; }

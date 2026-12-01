@@ -346,7 +346,7 @@ TEST_CASE("face index groups hold only quads facing that direction")
     total += mesh.faceIndexCounts[face];
   }
 
-  CHECK(total == mesh.indices.size());
+  CHECK(total + mesh.waterIndexCount == mesh.indices.size());
   CHECK(mesh.faceIndexCounts[3] == 0);
 }
 
@@ -369,7 +369,7 @@ TEST_CASE("heightfield column tops are the full-resolution height quantized to t
       const int x = cellX * CHUNK_SIZE * step + i * width + HEIGHTFIELD_SAMPLE_OFFSET;
       const int z = cellZ * CHUNK_SIZE * step + (HEIGHTFIELD_COLUMNS - 1 - i) * width + HEIGHTFIELD_SAMPLE_OFFSET;
       CAPTURE(i);
-      CHECK(cell.top(i, HEIGHTFIELD_COLUMNS - 1 - i) == quantizeColumnTop(generator.getWorldHeight(x, z), width));
+      CHECK(cell.top(i, HEIGHTFIELD_COLUMNS - 1 - i) == quantizeSurfaceTop(generator.getWorldHeight(x, z), width));
       CHECK(cell.top(i, HEIGHTFIELD_COLUMNS - 1 - i) % width == 0);
     }
   }

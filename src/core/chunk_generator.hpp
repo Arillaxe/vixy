@@ -91,6 +91,31 @@ struct HeightfieldCell
 BlockType getTreeBlock(const Tree &tree, int x, int y, int z);
 void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step = 1);
 
+struct Climate
+{
+  double temperature;
+  double humidity;
+  double jungleWeight;
+};
+
+constexpr double BIOME_JUNGLE_WEIGHT = 0.5;
+
+enum class Biome
+{
+  Plains,
+  Jungle,
+};
+
+inline Biome biomeOf(const Climate &climate)
+{
+  return climate.jungleWeight > BIOME_JUNGLE_WEIGHT ? Biome::Jungle : Biome::Plains;
+}
+
+inline const char *biomeName(Biome biome)
+{
+  return biome == Biome::Jungle ? "Jungle" : "Plains/Forest";
+}
+
 class HeightSampler;
 
 class ChunkGenerator
@@ -109,6 +134,9 @@ private:
   uint32_t treeSeed;
 
   double ridgedNoise(double x, double z, int octaves) const;
+  double temperatureAt(int x, int z) const;
+  double humidityAt(int x, int z) const;
+  double jungleWeightAt(int x, int z) const;
   double baseHeight(int x, int z) const;
   Gradient latticeGradient(int latticeX, int latticeZ) const;
   static Gradient interpolateGradient(
@@ -129,6 +157,7 @@ private:
 public:
   ChunkGenerator(uint32_t seed);
 
+  Climate getClimate(int x, int z) const;
   int getWorldHeight(int x, int z) const;
   double getRiverDistance(int x, int z) const;
   Heightmap getHeightmap(int x, int z) const;
