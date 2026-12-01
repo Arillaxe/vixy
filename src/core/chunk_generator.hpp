@@ -68,6 +68,8 @@ constexpr double JUNGLE_TREE_DENSITY = 0.9;
 constexpr double JUNGLE_BUSH_CHANCE = 0.8;
 constexpr double JUNGLE_GIANT_CHANCE = 0.5;
 constexpr double CACTUS_CHANCE = 0.5;
+constexpr double SPRUCE_TREE_DENSITY = 0.7;
+constexpr int SPRUCE_BARE_TRUNK = 2;
 
 enum TreeType : uint8_t
 {
@@ -76,6 +78,7 @@ enum TreeType : uint8_t
   TREE_JUNGLE_GIANT,
   TREE_JUNGLE_BUSH,
   TREE_CACTUS,
+  TREE_SPRUCE,
   TREE_TYPE_COUNT
 };
 
@@ -97,6 +100,7 @@ constexpr std::array<TreeShape, TREE_TYPE_COUNT> TREE_SHAPES = {{
     {6, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 2, 18, 11, 5, 2},
     {2, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 1, 1, 2, 1, 1},
     {0, BLOCK_CACTUS, BLOCK_AIR, 1, 2, 5, 0, 1},
+    {3, BLOCK_SPRUCE_LOG, BLOCK_SPRUCE_LEAVES, 1, 7, 6, 2, 1},
 }};
 
 constexpr int maxTreeCanopyRadius()
@@ -135,6 +139,9 @@ struct Tree
   int trunkWidth() const { return shape().trunkWidth; }
   int canopyHeight() const
   {
+    if (type == TREE_SPRUCE)
+      return 1;
+
     int height = 0;
 
     while (height < canopyRadius && (height + 1) * (height + 1) * shape().verticalWeight <= canopyRadiusSquared)
@@ -143,6 +150,7 @@ struct Tree
     return height;
   }
   int top() const { return trunkTop() + canopyHeight(); }
+  int leafBottom() const { return type == TREE_SPRUCE ? y + SPRUCE_BARE_TRUNK : trunkTop() - canopyHeight(); }
 };
 
 struct HeightfieldCell

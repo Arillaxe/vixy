@@ -119,6 +119,7 @@ namespace
   constexpr int TREE_CANOPY_EDGE = 3;
   constexpr int CACTUS_GAP = 1;
   constexpr uint32_t CACTUS_SALT = 3;
+  constexpr uint32_t SPRUCE_SALT = 4;
   constexpr uint32_t TREE_SALT = 0x9e3779b9u;
   constexpr double FOREST_FREQUENCY = 0.006;
   constexpr double FOREST_OFFSET = 13000.61;
@@ -411,6 +412,19 @@ BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
 
   if (shape.leaves == BLOCK_AIR)
     return BLOCK_AIR;
+
+  if (tree.type == TREE_SPRUCE)
+  {
+    const int layers = tree.trunkHeight - SPRUCE_BARE_TRUNK + 1;
+    const int fromTip = tree.top() - y;
+
+    if (y < tree.leafBottom() || fromTip < 0 || layers < 2)
+      return BLOCK_AIR;
+
+    const int ring = (fromTip * tree.canopyRadius + layers - 2) / (layers - 1);
+
+    return dx * dx + dz * dz <= ring * ring + ring ? shape.leaves : BLOCK_AIR;
+  }
 
   const int offsetX = dx < 0 ? dx : (dx >= width ? dx - (width - 1) : 0);
   const int offsetZ = dz < 0 ? dz : (dz >= width ? dz - (width - 1) : 0);
@@ -1187,7 +1201,17 @@ std::optional<TreeType> ChunkGenerator::treeTypeInCell(int cellX, int cellZ, Cli
     return std::nullopt;
   }
 
-  const double density = (TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(position.x, position.y)) * (1.0 - weights.desert) * (1.0 - weights.cold);
+  const double forestDensity = TREE_MIN_DENSITY + (TREE_MAX_DENSITY - TREE_MIN_DENSITY) * forestCover(position.x, position.y);
+
+  if (weights.cold > 0.0 && (hashCell(cellX, cellZ, treeSeed + SPRUCE_SALT) & 0xffffu) / 65536.0 < weights.cold)
+  {
+    if (roll < forestDensity + (SPRUCE_TREE_DENSITY - forestDensity) * weights.cold)
+      return TREE_SPRUCE;
+
+    return std::nullopt;
+  }
+
+  const double density = forestDensity * (1.0 - weights.desert);
 
   if (roll >= density)
     return std::nullopt;
@@ -1255,7 +1279,7 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
   {
     return std::nullopt;
   }
-  else if (weights.cold > SNOW_COLUMN_MIN_WEIGHT && isSnowColumn(x, z))
+  else if (*type != TREE_SPRUCE && weights.cold > SNOW_COLUMN_MIN_WEIGHT && isSnowColumn(x, z))
   {
     return std::nullopt;
   }
