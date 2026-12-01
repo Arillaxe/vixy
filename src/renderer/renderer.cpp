@@ -386,6 +386,7 @@ void Renderer::applyMeshMessages()
 				.maxY = hasRange ? allocation.maxY : origin.y + CHUNK_SIZE * scale,
 				.dither = fadeIn ? 0.0f : 1.0f,
 				.waterIndexCount = allocation.waterIndexCount,
+				.biomeCorners = {load->biomeCorners[0], load->biomeCorners[1], load->biomeCorners[2]},
 		};
 
 		if (slot != NO_SLOT)

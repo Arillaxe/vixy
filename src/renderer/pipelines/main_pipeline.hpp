@@ -26,7 +26,7 @@ private:
   vk::raii::Pipeline cloudPipeline = nullptr;
 
   vk::raii::Pipeline buildPipeline(const vk::PipelineVertexInputStateCreateInfo &vertexInputInfo, const PipelineVariant &variant);
-  vk::PipelineVertexInputStateCreateInfo chunkVertexInput();
+  vk::PipelineVertexInputStateCreateInfo chunkVertexInput(bool withBiome);
   vk::raii::Pipeline createEntityPipeline();
   vk::raii::Pipeline createSkyPipeline();
   vk::raii::Pipeline createShadowPipeline();

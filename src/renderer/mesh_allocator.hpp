@@ -1,6 +1,7 @@
 #ifndef MESH_ALLOCATOR_HPP
 #define MESH_ALLOCATOR_HPP
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <variant>
@@ -32,6 +33,7 @@ struct ChunkMeshLoad
 {
   MeshAllocation allocation;
   bool fade = false;
+  std::array<uint32_t, 3> biomeCorners{};
 };
 
 struct ChunkMeshUnload
