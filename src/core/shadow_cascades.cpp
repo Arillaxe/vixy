@@ -81,3 +81,26 @@ ShadowCascades computeShadowCascades(const Camera &camera, float aspectRatio, co
 
   return result;
 }
+
+uint32_t ShadowCascadeSchedule::next(const glm::vec3 &lightDirection)
+{
+  uint32_t mask = (1u << SHADOW_NEAR_CASCADE_COUNT) - 1;
+  const uint32_t farCount = SHADOW_CASCADE_COUNT - SHADOW_NEAR_CASCADE_COUNT;
+
+  for (uint32_t i = 0; i < farCount; i++)
+  {
+    const uint32_t offset = i * SHADOW_FAR_CASCADE_INTERVAL / farCount;
+
+    if ((frame + SHADOW_FAR_CASCADE_INTERVAL - offset) % SHADOW_FAR_CASCADE_INTERVAL == 0)
+      mask |= 1u << (SHADOW_NEAR_CASCADE_COUNT + i);
+  }
+
+  if (redrawAll || lightDirection != lastLightDirection)
+    mask = SHADOW_ALL_CASCADES;
+
+  redrawAll = false;
+  lastLightDirection = lightDirection;
+  frame = (frame + 1) % SHADOW_FAR_CASCADE_INTERVAL;
+
+  return mask;
+}

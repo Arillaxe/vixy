@@ -445,7 +445,7 @@ void Renderer::updateFades()
 	std::erase_if(fadingOut, advanceFadeOut);
 }
 
-void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades)
+void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades, uint32_t cascadeMask)
 {
 	memoryBarrier(
 			commandBuffer,
@@ -511,9 +511,9 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const Shado
 	dispatchPass(CAMERA_PASS, cameraCuller, camera.position, CULL_MODE_CAMERA);
 	dispatchPass(WATER_PASS, cameraCuller, camera.position, CULL_MODE_WATER);
 
-	if (shadowsEnabled)
+	for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
 	{
-		for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
+		if (cascadeMask & (1u << cascade))
 			dispatchPass(SHADOW_PASS_BASE + cascade, FrustumCuller(cascades.cascades[cascade].viewProjection), cascades.lightDirection, CULL_MODE_DIRECTIONAL);
 	}
 
@@ -525,7 +525,7 @@ void Renderer::recordCulling(vk::raii::CommandBuffer &commandBuffer, const Shado
 			vk::AccessFlagBits2::eIndirectCommandRead | vk::AccessFlagBits2::eVertexAttributeRead);
 }
 
-void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades)
+void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const ShadowCascades &cascades, uint32_t cascadeMask)
 {
 	const vk::ImageSubresourceRange allLayers{
 			.aspectMask = vk::ImageAspectFlagBits::eDepth,
@@ -554,20 +554,53 @@ void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const Shado
 		return;
 	}
 
-	vk::ImageMemoryBarrier2 toAttachment{
-			.srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
-			.srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
-			.dstStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
-			.dstAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-			.oldLayout = vk::ImageLayout::eUndefined,
-			.newLayout = vk::ImageLayout::eDepthAttachmentOptimal,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = shadowMap.getImage(),
-			.subresourceRange = allLayers,
-	};
+	if (cascadeMask == 0)
+		return;
 
-	commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &toAttachment});
+	std::array<vk::ImageMemoryBarrier2, SHADOW_CASCADE_COUNT> toAttachment{};
+	std::array<vk::ImageMemoryBarrier2, SHADOW_CASCADE_COUNT> toSampled{};
+	uint32_t barrierCount = 0;
+
+	for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
+	{
+		if (!(cascadeMask & (1u << cascade)))
+			continue;
+
+		vk::ImageSubresourceRange layer = allLayers;
+		layer.baseArrayLayer = cascade;
+		layer.layerCount = 1;
+
+		toAttachment[barrierCount] = vk::ImageMemoryBarrier2{
+				.srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+				.srcAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
+				.dstStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+				.dstAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+				.oldLayout = vk::ImageLayout::eUndefined,
+				.newLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.image = shadowMap.getImage(),
+				.subresourceRange = layer,
+		};
+		toSampled[barrierCount] = vk::ImageMemoryBarrier2{
+				.srcStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+				.srcAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+				.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+				.dstAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
+				.oldLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+				.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+				.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+				.image = shadowMap.getImage(),
+				.subresourceRange = layer,
+		};
+		barrierCount++;
+	}
+
+	commandBuffer.pipelineBarrier2(vk::DependencyInfo{
+			.imageMemoryBarrierCount = barrierCount,
+			.pImageMemoryBarriers = toAttachment.data(),
+	});
 
 	const vk::Extent2D extent = shadowMap.getExtent();
 	const vk::Viewport viewport{
@@ -584,6 +617,9 @@ void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const Shado
 
 	for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
 	{
+		if (!(cascadeMask & (1u << cascade)))
+			continue;
+
 		vk::RenderingAttachmentInfo depthAttachment{
 				.imageView = shadowMap.getLayerView(cascade),
 				.imageLayout = vk::ImageLayout::eDepthAttachmentOptimal,
@@ -621,20 +657,10 @@ void Renderer::recordShadows(vk::raii::CommandBuffer &commandBuffer, const Shado
 		commandBuffer.endRendering();
 	}
 
-	vk::ImageMemoryBarrier2 toSampled{
-			.srcStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
-			.srcAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
-			.dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
-			.dstAccessMask = vk::AccessFlagBits2::eShaderSampledRead,
-			.oldLayout = vk::ImageLayout::eDepthAttachmentOptimal,
-			.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = shadowMap.getImage(),
-			.subresourceRange = allLayers,
-	};
-
-	commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &toSampled});
+	commandBuffer.pipelineBarrier2(vk::DependencyInfo{
+			.imageMemoryBarrierCount = barrierCount,
+			.pImageMemoryBarriers = toSampled.data(),
+	});
 }
 
 UniformBufferObject Renderer::buildUniforms(const SkyState &sky, const ShadowCascades &cascades, float deltaSeconds)
@@ -746,10 +772,28 @@ void Renderer::render()
 	const float aspectRatio = static_cast<float>(gpuSwapchain.getExtent().width) / static_cast<float>(gpuSwapchain.getExtent().height);
 	const SkyState sky = skyStateAt(dayCycle.getTimeOfDay());
 	const ShadowCascades cascades = computeShadowCascades(camera, aspectRatio, sky.lightDirection);
-	const UniformBufferObject uniforms = buildUniforms(sky, cascades, deltaSeconds);
+	uint32_t cascadeMask = 0;
+	renderedCascades.lightDirection = cascades.lightDirection;
 
-	recordCulling(commandBuffer, cascades);
-	recordShadows(commandBuffer, cascades);
+	if (shadowsEnabled)
+	{
+		cascadeMask = shadowSchedule.next(cascades.lightDirection);
+
+		for (uint32_t cascade = 0; cascade < SHADOW_CASCADE_COUNT; cascade++)
+		{
+			if (cascadeMask & (1u << cascade))
+				renderedCascades.cascades[cascade] = cascades.cascades[cascade];
+		}
+	}
+	else
+	{
+		shadowSchedule.invalidate();
+	}
+
+	const UniformBufferObject uniforms = buildUniforms(sky, renderedCascades, deltaSeconds);
+
+	recordCulling(commandBuffer, renderedCascades, cascadeMask);
+	recordShadows(commandBuffer, renderedCascades, cascadeMask);
 
 	transitionImageLayout(
 			commandBuffer,
