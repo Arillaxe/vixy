@@ -8,6 +8,7 @@ namespace
   ChunkBorders getCoarseBorders(const ChunkGenerator &generator, const LodCell &cell, const Heightmap &heightmap, int chunkY, int step, const Chunk *above, const Chunk *below)
   {
     ChunkBorders borders{};
+    borders.lowerWater = false;
 
     const int aboveY = (chunkY + 1) * CHUNK_SIZE;
     const int belowY = chunkY * CHUNK_SIZE - 1;

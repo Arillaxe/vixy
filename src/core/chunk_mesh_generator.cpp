@@ -191,9 +191,55 @@ uint32_t ChunkMeshGenerator::aoKey(Axis axis, bool positive, int slice, int row,
   return key;
 }
 
-uint32_t ChunkMeshGenerator::quadAoKey(bool openAo, Axis axis, bool positive, int slice, int row, int bit) const
+void ChunkMeshGenerator::buildLiquidAbove(Chunk &chunk, const ChunkBorders &borders)
 {
-  return openAo ? OPEN_AO_KEY : aoKey(axis, positive, slice, row, bit);
+  lowerWater = borders.lowerWater;
+  liquidAbove.fill(0);
+
+  if (!lowerWater)
+    return;
+
+  auto isLiquid = [](uint32_t type)
+  {
+    return type == BLOCK_WATER || type == BLOCK_ICE;
+  };
+
+  for (int x = 0; x < CHUNK_SIZE; x++)
+  {
+    for (int y = 0; y < CHUNK_SIZE; y++)
+    {
+      uint16_t &row = liquidAbove[x * CHUNK_SIZE + y];
+
+      for (int z = 0; z < CHUNK_SIZE; z++)
+      {
+        const bool covered = y + 1 < CHUNK_SIZE ? isLiquid(chunk.getVoxel(x, y + 1, z).type) : ((borders.liquidAbove[x] >> z) & 1u) != 0;
+
+        if (covered)
+          row |= static_cast<uint16_t>(1u << z);
+      }
+    }
+  }
+}
+
+bool ChunkMeshGenerator::isLoweredWater(Axis axis, bool positive, int slice, int row, int bit) const
+{
+  if (!lowerWater)
+    return false;
+
+  if (axis == Axis::Y)
+    return positive;
+
+  const glm::ivec3 voxel = faceVoxel(axis, slice, row, bit);
+
+  return ((liquidAbove[voxel.x * CHUNK_SIZE + voxel.y] >> voxel.z) & 1u) == 0;
+}
+
+uint32_t ChunkMeshGenerator::quadAoKey(bool openAo, uint32_t material, Axis axis, bool positive, int slice, int row, int bit) const
+{
+  if (!openAo)
+    return aoKey(axis, positive, slice, row, bit);
+
+  return material == BLOCK_WATER && isLoweredWater(axis, positive, slice, row, bit) ? OPEN_AO_KEY | LOWERED_WATER_KEY : OPEN_AO_KEY;
 }
 
 void ChunkMeshGenerator::applyBorders(BinaryGrids &grids, const std::array<BorderFace, CHUNK_FACE_COUNT> &faces)
@@ -306,6 +352,9 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
 
         if (faceNeighbor && type == BLOCK_ICE)
           setBorderFace(borders.ice, dx, dy, dz, x, y, z);
+
+        if (dy == 1 && faceNeighbor && (type == BLOCK_WATER || type == BLOCK_ICE))
+          borders.liquidAbove[x] |= static_cast<uint16_t>(1u << z);
       }
     }
   }
@@ -390,10 +439,16 @@ void ChunkMeshGenerator::emitQuad(
 
   uint32_t baseVertex = static_cast<uint32_t>(vertices.size());
 
+  const bool lowered = (aoKey & LOWERED_WATER_KEY) != 0;
+  const int topY = std::max({v0.y, v1.y, v2.y, v3.y});
+
   auto pushVertex = [&](const glm::ivec3 &p, uint32_t vertexAo)
   {
     assert(glm::all(glm::greaterThanEqual(p, glm::ivec3(0))) && glm::all(glm::lessThanEqual(p, glm::ivec3(CHUNK_SIZE))));
     uint32_t data = ChunkVertex::pack(p.x, p.y, p.z, face);
+
+    if (lowered && p.y == topY)
+      data = ChunkVertex::withLoweredWater(data);
 
     if (smoothHeights)
       data |= ChunkVertex::packNormal(smoothTerrainNormal(*smoothHeights, p.x, p.z));
@@ -505,12 +560,12 @@ void ChunkMeshGenerator::greedyMeshFaces(
       while (row > 0)
       {
         const int offset = std::countr_zero(row);
-        const uint32_t key = quadAoKey(openAo, axis, positive, j, i, offset);
+        const uint32_t key = quadAoKey(openAo, material, axis, positive, j, i, offset);
         int height = 1;
 
         if (uniformAlongBit(key))
         {
-          while (offset + height < CHUNK_SIZE && ((row >> (offset + height)) & 1u) && quadAoKey(openAo, axis, positive, j, i, offset + height) == key)
+          while (offset + height < CHUNK_SIZE && ((row >> (offset + height)) & 1u) && quadAoKey(openAo, material, axis, positive, j, i, offset + height) == key)
             height++;
         }
 
@@ -527,7 +582,7 @@ void ChunkMeshGenerator::greedyMeshFaces(
             bool sameAo = true;
 
             for (int b = offset; b < offset + height && sameAo; b++)
-              sameAo = quadAoKey(openAo, axis, positive, j, k, b) == key;
+              sameAo = quadAoKey(openAo, material, axis, positive, j, k, b) == key;
 
             if (!sameAo)
               break;
@@ -597,6 +652,8 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
 
     mesh.faceIndexCounts[face] = static_cast<uint32_t>(mesh.indices.size() - firstIndex);
   }
+
+  buildLiquidAbove(chunk, borders);
 
   const size_t firstWaterIndex = mesh.indices.size();
   BinaryGrids filled = getFilledGrids(chunk);

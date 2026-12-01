@@ -48,6 +48,8 @@ struct ChunkBorders
   std::array<BorderFace, CHUNK_FACE_COUNT> faces{};
   std::array<BorderFace, CHUNK_FACE_COUNT> filled{};
   std::array<BorderFace, CHUNK_FACE_COUNT> ice{};
+  BorderFace liquidAbove{};
+  bool lowerWater = true;
   PaddedGrid occluders{};
 
   void setOccluder(int x, int y, int z) { occluders[paddedIndex(x, y)] |= 1u << (z + 1); }
@@ -68,12 +70,16 @@ class ChunkMeshGenerator
 {
   World *world = nullptr;
   PaddedGrid occluders{};
+  std::array<uint16_t, CHUNK_SIZE * CHUNK_SIZE> liquidAbove{};
+  bool lowerWater = false;
 
+  void buildLiquidAbove(Chunk &chunk, const ChunkBorders &borders);
+  bool isLoweredWater(Axis axis, bool positive, int slice, int row, int bit) const;
   BinaryGrids getBinaryGrids(Chunk &chunk, uint32_t material);
   BinaryGrids getFilledGrids(Chunk &chunk);
   void buildOccluders(Chunk &chunk, const ChunkBorders &borders);
   uint32_t aoKey(Axis axis, bool positive, int slice, int row, int bit) const;
-  uint32_t quadAoKey(bool openAo, Axis axis, bool positive, int slice, int row, int bit) const;
+  uint32_t quadAoKey(bool openAo, uint32_t material, Axis axis, bool positive, int slice, int row, int bit) const;
   void applyBorders(BinaryGrids &grids, const std::array<BorderFace, CHUNK_FACE_COUNT> &faces);
   BinaryGrid getAxisFaces(BinaryGrid &material, BinaryGrid &solid, bool positive);
   BinaryGrid swizzleFaces(BinaryGrid &axisFaces);

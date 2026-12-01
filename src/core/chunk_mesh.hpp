@@ -38,6 +38,7 @@ constexpr uint32_t aoKeyCorner(uint32_t key, bool rowPositive, bool bitPositive)
 }
 
 constexpr uint32_t OPEN_AO_KEY = 0xff;
+constexpr uint32_t LOWERED_WATER_KEY = 1u << 8;
 
 constexpr bool flipsQuadDiagonal(uint32_t ao0, uint32_t ao1, uint32_t ao2, uint32_t ao3)
 {

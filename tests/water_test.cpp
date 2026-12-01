@@ -8,6 +8,7 @@
 #include <core/water_flow.hpp>
 #include <world_fixture.hpp>
 #include <optional>
+#include <set>
 
 namespace
 {
@@ -288,7 +289,7 @@ TEST_CASE("water faces are emitted only against air in their own index section")
   for (uint32_t count : mesh.faceIndexCounts)
     CHECK(count == 0);
 
-  CHECK(mesh.waterIndexCount == 6 * 6);
+  CHECK(mesh.waterIndexCount == (2 + 4 * 2) * 6);
   CHECK(countWaterVertices(mesh) == static_cast<int>(mesh.waterIndexCount));
 
   for (const ChunkVertex &vertex : mesh.vertices)
@@ -565,4 +566,282 @@ TEST_CASE("each edit can fill only its flow budget")
     filled += static_cast<int>(flow.step(world, 4096).size());
 
   CHECK(filled == WATER_FLOW_EDIT_BUDGET);
+}
+
+namespace
+{
+struct WaterVertex
+{
+  uint32_t face;
+  int x;
+  int y;
+  int z;
+  bool lowered;
+};
+
+std::vector<WaterVertex> waterVertices(const ChunkMesh &mesh)
+{
+  std::vector<WaterVertex> result;
+  const size_t first = mesh.indices.size() - mesh.waterIndexCount - mesh.iceIndexCount;
+  std::set<uint32_t> seen;
+
+  for (size_t i = first; i < first + mesh.waterIndexCount; ++i)
+  {
+    const uint32_t index = mesh.indices[i];
+
+    if (!seen.insert(index).second)
+      continue;
+
+    const uint32_t data = mesh.vertices[index].data;
+
+    result.push_back({
+        (data >> ChunkVertex::FACE_SHIFT) & ChunkVertex::FACE_MASK,
+        static_cast<int>(data & 31),
+        static_cast<int>((data >> 5) & 31),
+        static_cast<int>((data >> 10) & 31),
+        ChunkVertex::isLoweredWater(data),
+    });
+  }
+
+  return result;
+}
+
+bool isSideFace(uint32_t face)
+{
+  return face != FACE_POS_Y && face != FACE_NEG_Y;
+}
+
+Chunk layerChunk(int waterLayers, BlockType above = BLOCK_AIR)
+{
+  return makeChunk({0, 0, 0}, [&](int, int y, int)
+                   { return y < waterLayers ? BLOCK_WATER : y == waterLayers ? above
+                                                                              : BLOCK_AIR; });
+}
+}
+
+TEST_CASE("a single water layer is lowered on its surface and upper side edges")
+{
+  ChunkMeshGenerator generator;
+  Chunk chunk = layerChunk(1);
+  const auto vertices = waterVertices(generator.getChunkMesh(chunk, ChunkBorders{}));
+
+  CHECK_FALSE(vertices.empty());
+
+  for (const WaterVertex &vertex : vertices)
+  {
+    if (vertex.face == FACE_POS_Y)
+      CHECK(vertex.lowered);
+    else if (vertex.face == FACE_NEG_Y)
+      CHECK_FALSE(vertex.lowered);
+    else
+      CHECK(vertex.lowered == (vertex.y == 1));
+  }
+}
+
+TEST_CASE("only the top layer of a deep pool is lowered")
+{
+  ChunkMeshGenerator generator;
+  Chunk chunk = layerChunk(2);
+  const auto vertices = waterVertices(generator.getChunkMesh(chunk, ChunkBorders{}));
+
+  int loweredEdges = 0;
+
+  for (const WaterVertex &vertex : vertices)
+  {
+    if (vertex.face == FACE_POS_Y)
+    {
+      CHECK(vertex.y == 2);
+      CHECK(vertex.lowered);
+    }
+    else if (isSideFace(vertex.face))
+    {
+      CHECK(vertex.lowered == (vertex.y == 2));
+      loweredEdges += vertex.lowered ? 1 : 0;
+    }
+    else
+    {
+      CHECK_FALSE(vertex.lowered);
+    }
+  }
+
+  CHECK(loweredEdges == 4 * 2);
+}
+
+TEST_CASE("water under a solid block is lowered but water under water or ice is not")
+{
+  ChunkMeshGenerator generator;
+  ChunkBorders borders{};
+
+  auto loweredSideEdges = [&](BlockType above)
+  {
+    Chunk chunk = layerChunk(1, above);
+    int count = 0;
+
+    for (const WaterVertex &vertex : waterVertices(generator.getChunkMesh(chunk, borders)))
+    {
+      if (isSideFace(vertex.face) && vertex.y == 1)
+        count += vertex.lowered ? 1 : 0;
+    }
+
+    return count;
+  };
+
+  CHECK(loweredSideEdges(BLOCK_STONE) == 8);
+  CHECK(loweredSideEdges(BLOCK_ICE) == 0);
+  CHECK(loweredSideEdges(BLOCK_WATER) == 0);
+}
+
+TEST_CASE("water in a chunk's top layer reads the cell above from the borders")
+{
+  ChunkMeshGenerator generator;
+  Chunk chunk = makeChunk({0, 0, 0}, [](int, int y, int)
+                          { return y == CHUNK_SIZE - 1 ? BLOCK_WATER : BLOCK_AIR; });
+
+  auto lowered = [&](const ChunkBorders &borders)
+  {
+    int count = 0;
+
+    for (const WaterVertex &vertex : waterVertices(generator.getChunkMesh(chunk, borders)))
+    {
+      if (isSideFace(vertex.face) && vertex.y == CHUNK_SIZE)
+        count += vertex.lowered ? 1 : 0;
+    }
+
+    return count;
+  };
+
+  ChunkBorders open{};
+  ChunkBorders covered{};
+  covered.liquidAbove.fill(0xffff);
+  covered.filled[FACE_POS_Y].fill(0xffff);
+
+  CHECK(lowered(open) == 8);
+  CHECK(lowered(covered) == 0);
+
+  ChunkBorders solidAbove{};
+  solidAbove.filled[FACE_POS_Y].fill(0xffff);
+  solidAbove.faces[FACE_POS_Y].fill(0xffff);
+
+  CHECK(lowered(solidAbove) == 8);
+}
+
+TEST_CASE("world borders record water and ice in the chunk above")
+{
+  World world(0);
+
+  setBlock(world, {3, CHUNK_SIZE - 1, 5}, BLOCK_WATER);
+  setBlock(world, {3, CHUNK_SIZE, 5}, BLOCK_WATER);
+  setBlock(world, {4, CHUNK_SIZE, 5}, BLOCK_ICE);
+  setBlock(world, {6, CHUNK_SIZE, 5}, BLOCK_STONE);
+
+  Chunk *chunk = world.getChunk(0, 0, 0);
+
+  REQUIRE(chunk);
+
+  ChunkMeshGenerator generator(world);
+  const ChunkBorders borders = generator.getWorldBorders(*chunk);
+
+  CHECK(((borders.liquidAbove[3] >> 5) & 1u) == 1u);
+  CHECK(((borders.liquidAbove[4] >> 5) & 1u) == 1u);
+  CHECK(((borders.liquidAbove[6] >> 5) & 1u) == 0u);
+  CHECK(borders.lowerWater);
+
+  const auto vertices = waterVertices(generator.getChunkMesh(*chunk, borders));
+
+  CHECK_FALSE(vertices.empty());
+
+  for (const WaterVertex &vertex : vertices)
+  {
+    if (isSideFace(vertex.face))
+      CHECK_FALSE(vertex.lowered);
+  }
+}
+
+TEST_CASE("water side quads do not merge across different above states")
+{
+  ChunkMeshGenerator generator;
+  Chunk chunk = makeChunk({0, 0, 0}, [](int x, int y, int z)
+                          { return z != 0 ? BLOCK_AIR : y == 0 ? BLOCK_WATER : y == 1 && x >= 4 && x < 8 ? BLOCK_ICE : BLOCK_AIR; });
+
+  const ChunkMesh mesh = generator.getChunkMesh(chunk, ChunkBorders{});
+  int vertexCount = 0;
+  int loweredTop = 0;
+  int topEdge = 0;
+
+  for (const WaterVertex &vertex : waterVertices(mesh))
+  {
+    if (vertex.face != FACE_NEG_Z)
+      continue;
+
+    vertexCount++;
+
+    if (vertex.y == 1)
+    {
+      topEdge++;
+      loweredTop += vertex.lowered ? 1 : 0;
+    }
+  }
+
+  CHECK(vertexCount == 12);
+  CHECK(topEdge == 6);
+  CHECK(loweredTop == 4);
+}
+
+TEST_CASE("meshes without lowering never flag water vertices")
+{
+  ChunkMeshGenerator generator;
+  Chunk chunk = layerChunk(3);
+  ChunkBorders borders{};
+  borders.lowerWater = false;
+
+  const ChunkMesh mesh = generator.getChunkMesh(chunk, borders);
+
+  CHECK(mesh.waterIndexCount > 0);
+
+  for (const ChunkVertex &vertex : mesh.vertices)
+    CHECK_FALSE(ChunkVertex::isLoweredWater(vertex.data));
+}
+
+TEST_CASE("the lowered flag does not touch the smooth normal bits")
+{
+  ChunkMeshGenerator generator;
+  Chunk chunk = layerChunk(1);
+  const ChunkMesh mesh = generator.getChunkMesh(chunk, ChunkBorders{});
+
+  for (const ChunkVertex &vertex : mesh.vertices)
+    CHECK((vertex.data & ChunkVertex::SMOOTH_NORMAL_BIT) == 0);
+
+  CHECK(ChunkVertex::isLoweredWater(ChunkVertex::withLoweredWater(ChunkVertex::pack(1, 2, 3, FACE_POS_Z))));
+  CHECK_FALSE(ChunkVertex::isLoweredWater(ChunkVertex::pack(16, 16, 16, FACE_NEG_Z)));
+}
+
+TEST_CASE("the camera is underwater only below the lowered surface")
+{
+  World world(0);
+  addEmptyChunk(world, {0, 0, 0});
+
+  const float top = static_cast<float>(5 * VOXEL_SIZE + VOXEL_SIZE);
+
+  setBlock(world, {2, 5, 2}, BLOCK_WATER);
+
+  auto inWater = [&](float y)
+  {
+    return isPositionInWater(world, {2.5f * VOXEL_SIZE, y, 2.5f * VOXEL_SIZE});
+  };
+
+  CHECK(inWater(5 * VOXEL_SIZE + 1.0f));
+  CHECK(inWater(top - WATER_SURFACE_DROP - 0.01f));
+  CHECK_FALSE(inWater(top - WATER_SURFACE_DROP + 0.01f));
+  CHECK_FALSE(inWater(top - 0.01f));
+  CHECK_FALSE(inWater(4.5f * VOXEL_SIZE));
+
+  setBlock(world, {2, 6, 2}, BLOCK_WATER);
+  CHECK(inWater(top - 0.01f));
+
+  setBlock(world, {2, 6, 2}, BLOCK_ICE);
+  CHECK(inWater(top - 0.01f));
+
+  setBlock(world, {2, 6, 2}, BLOCK_STONE);
+  CHECK_FALSE(inWater(top - 0.01f));
+  CHECK(inWater(top - WATER_SURFACE_DROP - 0.01f));
 }

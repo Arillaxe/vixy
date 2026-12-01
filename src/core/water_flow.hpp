@@ -10,6 +10,10 @@
 constexpr int WATER_FLOW_CELLS_PER_STEP = 64;
 constexpr int WATER_FLOW_EDIT_BUDGET = 4096;
 
+constexpr float WATER_SURFACE_DROP = static_cast<float>(VOXEL_SIZE) / 16.0f;
+
+bool isPositionInWater(World &world, const glm::vec3 &position);
+
 class WaterFlow
 {
 private:

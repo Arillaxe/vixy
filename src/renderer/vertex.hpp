@@ -28,6 +28,7 @@ struct ChunkVertex
   static constexpr uint32_t AO_SHIFT = 30;
   static constexpr uint32_t AO_MASK = 3;
   static constexpr uint32_t AO_OPEN = 3;
+  static constexpr uint32_t LOWERED_WATER_BIT = 1u << 31;
 
   static constexpr uint32_t FACE_SHIFT = 15;
   static constexpr uint32_t FACE_MASK = 7;
@@ -93,6 +94,16 @@ struct ChunkVertex
     return (textureId & ~(AO_MASK << AO_SHIFT)) | (ao << AO_SHIFT);
   }
 
+  static constexpr uint32_t withLoweredWater(uint32_t data)
+  {
+    return data | LOWERED_WATER_BIT;
+  }
+
+  static constexpr bool isLoweredWater(uint32_t data)
+  {
+    return (data & LOWERED_WATER_BIT) != 0;
+  }
+
   static constexpr uint32_t texture(uint32_t textureId)
   {
     return textureId & TEXTURE_MASK;
@@ -115,6 +126,7 @@ struct ChunkVertex
 };
 
 static_assert(sizeof(ChunkVertex) == 8);
+static_assert((ChunkVertex::NORMAL_MASK << ChunkVertex::NORMAL_Z_SHIFT) < ChunkVertex::LOWERED_WATER_BIT);
 static_assert((ChunkVertex::HEIGHT_MAX << ChunkVertex::BAND_TEXTURE_SHIFT) < (1u << ChunkVertex::AO_SHIFT));
 
 struct ChunkInstance
