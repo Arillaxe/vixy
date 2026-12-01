@@ -67,6 +67,7 @@ constexpr int GIANT_CELL_MARGIN = 7;
 constexpr double JUNGLE_TREE_DENSITY = 0.9;
 constexpr double JUNGLE_BUSH_CHANCE = 0.8;
 constexpr double JUNGLE_GIANT_CHANCE = 0.5;
+constexpr double CACTUS_CHANCE = 0.5;
 
 enum TreeType : uint8_t
 {
@@ -74,6 +75,7 @@ enum TreeType : uint8_t
   TREE_JUNGLE,
   TREE_JUNGLE_GIANT,
   TREE_JUNGLE_BUSH,
+  TREE_CACTUS,
   TREE_TYPE_COUNT
 };
 
@@ -94,6 +96,7 @@ constexpr std::array<TreeShape, TREE_TYPE_COUNT> TREE_SHAPES = {{
     {3, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 1, 8, 7, 3, 1},
     {6, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 2, 18, 11, 5, 2},
     {2, BLOCK_JUNGLE_LOG, BLOCK_JUNGLE_LEAVES, 1, 1, 2, 1, 1},
+    {0, BLOCK_CACTUS, BLOCK_AIR, 1, 2, 5, 0, 1},
 }};
 
 constexpr int maxTreeCanopyRadius()
@@ -238,6 +241,9 @@ private:
   int finishHeight(int x, int z, double base, const Gradient &gradient) const;
   double forestCover(int x, int z) const;
   std::optional<Tree> getGiantInCell(int cellX, int cellZ, const glm::ivec4 &bounds, HeightSampler &sampler) const;
+  glm::ivec2 treePositionInCell(int cellX, int cellZ) const;
+  std::optional<TreeType> treeTypeInCell(int cellX, int cellZ, ClimateWeights *outWeights = nullptr) const;
+  bool cactusBlocked(int cellX, int cellZ, const glm::ivec2 &position) const;
   std::optional<Tree> getTreeInCell(int cellX, int cellZ, HeightSampler &sampler, const std::vector<Tree> &giants) const;
   std::vector<Tree> collectTrees(int minX, int minZ, int size, int margin) const;
   std::vector<Tree> collectTrees(int minX, int minZ, int size, int margin, HeightSampler &sampler) const;

@@ -592,6 +592,44 @@ TEST_CASE("LOD 3 trees are a leaf box and a trunk standing on the displayed grou
   CHECK(mesh.maxY == (tree.top() + 1 + lift) * VOXEL_SIZE);
 }
 
+TEST_CASE("cacti are one trunk box without a canopy at LOD 3 and 4 and are left out further out")
+{
+  const int ground = 44;
+  const Tree cactus{.x = 50, .y = 41, .z = 70, .trunkHeight = 4, .canopyRadiusSquared = 1, .seed = 1, .type = TREE_CACTUS, .canopyRadius = 0};
+
+  for (int step : {8, 16})
+  {
+    CAPTURE(step);
+    ChunkMesh mesh = generateHeightfieldMesh(makeCell(step, [ground](int, int) { return ground; }, {cactus}), step, glm::ivec2(0));
+    const std::vector<Quad> boxes = quads(mesh, ChunkVertex::BOX_FACE);
+    const int lift = ground - cactus.y;
+
+    REQUIRE(boxes.size() == 5);
+
+    for (const Quad &quad : boxes)
+    {
+      CHECK(glm::all(glm::greaterThanEqual(quad.minCorner(), glm::ivec2(cactus.x, cactus.z))));
+      CHECK(glm::all(glm::lessThanEqual(quad.maxCorner(), glm::ivec2(cactus.x + 1, cactus.z + 1))));
+
+      if (quad.first().direction == 2)
+      {
+        CHECK(quad.first().texture == BLOCK_FACE_TEXTURES[BLOCK_CACTUS].top);
+        CHECK(quad.top() == static_cast<float>(cactus.trunkTop() + 1 + lift));
+      }
+      else
+      {
+        CHECK(quad.first().texture == BLOCK_FACE_TEXTURES[BLOCK_CACTUS].side);
+        CHECK(quad.bottom() == static_cast<float>(ground));
+        CHECK(quad.top() == static_cast<float>(cactus.trunkTop() + 1 + lift));
+      }
+    }
+  }
+
+  ChunkMesh far = generateHeightfieldMesh(makeCell(32, [ground](int, int) { return ground; }, {cactus}), 32, glm::ivec2(0));
+
+  CHECK(boxQuadCount(far) == 0);
+}
+
 TEST_CASE("far trees merge into one leaf box per tree-cell cluster without trunks")
 {
   for (int step : {16, 32})
