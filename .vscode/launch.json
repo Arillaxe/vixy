@@ -6,7 +6,13 @@
       "program": "${workspaceFolder}/main.exe",
       "type": "cppdbg",
       "request": "launch",
-      "cwd": "${workspaceFolder}"
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "_NO_DEBUG_HEAP",
+          "value": "1"
+        }
+      ]
     }
   ]
 }
