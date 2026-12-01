@@ -91,6 +91,8 @@ namespace
   constexpr double SNOW_EDGE_OFFSET = 31000.77;
   constexpr double SNOW_GROUND_WEIGHT = 0.5;
   constexpr double SNOW_COLUMN_MIN_WEIGHT = SNOW_GROUND_WEIGHT - BIOME_EDGE_AMPLITUDE;
+  constexpr double SNOW_LINE_FREQUENCY = 0.09;
+  constexpr double SNOW_LINE_OFFSET = 35000.41;
   constexpr double ICE_EDGE_FREQUENCY = 0.23;
   constexpr double ICE_EDGE_OFFSET = 33000.29;
   constexpr double ICE_WEIGHT = 0.6;
@@ -781,6 +783,21 @@ bool ChunkGenerator::isSnowColumn(int x, int z) const
   return weight + edge * BIOME_EDGE_AMPLITUDE > SNOW_GROUND_WEIGHT;
 }
 
+bool ChunkGenerator::isSnowCapColumn(int coarseHeight, int drop, int step, int x, int z) const
+{
+  const int top = coarseHeight * step;
+
+  if (drop >= STEEP_DROP || top <= SNOW_LINE - SNOW_LINE_JITTER)
+    return false;
+
+  if (top > SNOW_LINE + SNOW_LINE_JITTER)
+    return true;
+
+  const double jitter = std::clamp(perlin.noise2D(x * SNOW_LINE_FREQUENCY + SNOW_LINE_OFFSET, z * SNOW_LINE_FREQUENCY + SNOW_LINE_OFFSET), -1.0, 1.0);
+
+  return top > SNOW_LINE + static_cast<int>(std::lround(jitter * SNOW_LINE_JITTER));
+}
+
 bool ChunkGenerator::isIceColumn(int x, int z) const
 {
   const double weight = smoothstep(COLD_TEMPERATURE_LOW, COLD_TEMPERATURE_HIGH, -temperatureAt(x, z));
@@ -1086,6 +1103,7 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
   cell.desert.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
   cell.snow.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
   cell.ice.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
+  cell.cap.resize(HEIGHTFIELD_GRID_SIZE * HEIGHTFIELD_GRID_SIZE);
 
   for (int columnX = -1; columnX <= HEIGHTFIELD_COLUMNS; ++columnX)
   {
@@ -1101,6 +1119,26 @@ HeightfieldCell ChunkGenerator::getHeightfieldCell(int cellX, int cellZ, int ste
       cell.desert[HeightfieldCell::index(columnX, columnZ)] = isDesertColumn(sampleX, sampleZ) ? 1 : 0;
       cell.snow[HeightfieldCell::index(columnX, columnZ)] = isSnowColumn(sampleX, sampleZ) ? 1 : 0;
       cell.ice[HeightfieldCell::index(columnX, columnZ)] = top < WATER_LEVEL && isIceColumn(sampleX, sampleZ) ? 1 : 0;
+    }
+  }
+
+  for (int columnX = 0; columnX < HEIGHTFIELD_COLUMNS; ++columnX)
+  {
+    for (int columnZ = 0; columnZ < HEIGHTFIELD_COLUMNS; ++columnZ)
+    {
+      const int top = cell.top(columnX, columnZ);
+
+      if (top <= SNOW_LINE - SNOW_LINE_JITTER)
+        continue;
+
+      const int drop = std::max({
+          top - cell.top(columnX - 1, columnZ),
+          top - cell.top(columnX + 1, columnZ),
+          top - cell.top(columnX, columnZ - 1),
+          top - cell.top(columnX, columnZ + 1),
+      });
+
+      cell.cap[HeightfieldCell::index(columnX, columnZ)] = isSnowCapColumn(top / width - 1, drop / width, width, originX + columnX * width + HEIGHTFIELD_SAMPLE_OFFSET, originZ + columnZ * width + HEIGHTFIELD_SAMPLE_OFFSET) ? 1 : 0;
     }
   }
 
@@ -1454,6 +1492,7 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
       });
 
       bool rocky = isRockyColumn(worldHeight, drop, step);
+      const bool cap = worldHeight * step > SNOW_LINE - SNOW_LINE_JITTER && isSnowCapColumn(worldHeight, drop, step, chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
       const bool desert = !rocky && isDesertColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
       const bool beach = isSandColumnTop((worldHeight + 1) * step);
       const bool snow = !rocky && !desert && !beach && isSnowColumn(chunkX * CHUNK_SIZE * step + step / 2 + localX * step, chunkZ * CHUNK_SIZE * step + step / 2 + localZ * step);
@@ -1478,7 +1517,9 @@ Chunk ChunkGenerator::generateChunk(int chunkX, int chunkY, int chunkZ, const He
           continue;
         }
 
-        if (rocky || (worldHeight - worldY) * step >= DIRT_DEPTH)
+        if (cap)
+          voxel.type = (worldHeight - worldY) * step < SNOW_DEPTH ? BLOCK_SNOW_CAP : BLOCK_STONE;
+        else if (rocky || (worldHeight - worldY) * step >= DIRT_DEPTH)
           voxel.type = BLOCK_STONE;
         else if (worldY == worldHeight)
           voxel.type = surface;

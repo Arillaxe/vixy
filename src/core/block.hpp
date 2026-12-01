@@ -69,6 +69,7 @@ enum BlockType : uint32_t
   BLOCK_SPRUCE_LOG = 12,
   BLOCK_SPRUCE_LEAVES = 13,
   BLOCK_ICE = 14,
+  BLOCK_SNOW_CAP = 15,
   BLOCK_TYPE_COUNT
 };
 
@@ -98,6 +99,7 @@ constexpr std::array<BlockFaceTextures, BLOCK_TYPE_COUNT> BLOCK_FACE_TEXTURES = 
     {BLOCK_TEXTURE_SPRUCE_LOG_TOP, BLOCK_TEXTURE_SPRUCE_LOG_TOP, BLOCK_TEXTURE_SPRUCE_LOG, BLOCK_TEXTURE_SPRUCE_LOG},
     {BLOCK_TEXTURE_SPRUCE_LEAVES, BLOCK_TEXTURE_SPRUCE_LEAVES, BLOCK_TEXTURE_SPRUCE_LEAVES, BLOCK_TEXTURE_SPRUCE_LEAVES},
     {BLOCK_TEXTURE_ICE, BLOCK_TEXTURE_ICE, BLOCK_TEXTURE_ICE, BLOCK_TEXTURE_ICE},
+    {BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW},
 }};
 
 constexpr bool isLeafBlock(uint32_t type)
@@ -117,7 +119,7 @@ constexpr bool isOpaqueBlock(uint32_t type)
 
 constexpr bool isTerrainBlock(uint32_t type)
 {
-  return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE || type == BLOCK_SAND || type == BLOCK_SNOW;
+  return type == BLOCK_GRASS || type == BLOCK_DIRT || type == BLOCK_STONE || type == BLOCK_SAND || type == BLOCK_SNOW || type == BLOCK_SNOW_CAP;
 }
 
 constexpr bool isSolidBlock(uint32_t type)
