@@ -47,6 +47,24 @@ namespace
   constexpr double RIDGE_OFFSET = 9000.83;
   constexpr double DETAIL_OFFSET = 11000.47;
 
+  constexpr double TEMPERATURE_FREQUENCY = 0.00035;
+  constexpr double HUMIDITY_FREQUENCY = 0.0004;
+  constexpr int CLIMATE_OCTAVES = 2;
+  constexpr double TEMPERATURE_OFFSET = 21000.31;
+  constexpr double HUMIDITY_OFFSET = 23000.67;
+  constexpr double CLIMATE_SCALE = 1.6;
+  constexpr double JUNGLE_TEMPERATURE_LOW = 0.0;
+  constexpr double JUNGLE_TEMPERATURE_HIGH = 0.12;
+  constexpr double JUNGLE_HUMIDITY_LOW = 0.0;
+  constexpr double JUNGLE_HUMIDITY_HIGH = 0.12;
+  constexpr double JUNGLE_BASE_HEIGHT = 12.0;
+  constexpr double JUNGLE_HILL_AMPLITUDE = 7.0;
+  constexpr double JUNGLE_ROUND_FREQUENCY = 0.03;
+  constexpr double JUNGLE_ROUND_AMPLITUDE = 5.0;
+  constexpr double JUNGLE_ROUND_OFFSET = 25000.19;
+  constexpr double JUNGLE_COAST_LOW = WATER_LEVEL - 2.0;
+  constexpr double JUNGLE_COAST_HIGH = WATER_LEVEL + 10.0;
+
   constexpr int DIRT_DEPTH = 3;
 
   constexpr double RIVER_FREQUENCY = 0.0009;
@@ -532,9 +550,77 @@ double ChunkGenerator::baseHeight(int x, int z) const
     ridges = std::pow(ridgeNoise, RIDGE_EXPONENT);
   }
 
-  return evaluateSpline(CONTINENTAL_HEIGHT_SPLINE, continental) +
-         hills * HILL_AMPLITUDE * evaluateSpline(HILL_SCALE_SPLINE, continental) +
-         ridges * mountainMask * RIDGE_AMPLITUDE;
+  const double height = evaluateSpline(CONTINENTAL_HEIGHT_SPLINE, continental) +
+                        hills * HILL_AMPLITUDE * evaluateSpline(HILL_SCALE_SPLINE, continental) +
+                        ridges * mountainMask * RIDGE_AMPLITUDE;
+
+  if (height <= JUNGLE_COAST_LOW)
+    return height;
+
+  const double jungle = jungleWeightAt(x, z) * smoothstep(JUNGLE_COAST_LOW, JUNGLE_COAST_HIGH, height);
+
+  if (jungle <= 0.0)
+    return height;
+
+  const double rounded = perlin.normalizedOctave2D(
+      x * JUNGLE_ROUND_FREQUENCY + JUNGLE_ROUND_OFFSET,
+      z * JUNGLE_ROUND_FREQUENCY + JUNGLE_ROUND_OFFSET,
+      1);
+  const double target = WATER_LEVEL + JUNGLE_BASE_HEIGHT + hills * JUNGLE_HILL_AMPLITUDE + rounded * JUNGLE_ROUND_AMPLITUDE;
+
+  return height + (target - height) * jungle;
+}
+
+double ChunkGenerator::temperatureAt(int x, int z) const
+{
+  return std::clamp(
+      perlin.normalizedOctave2D(
+          x * TEMPERATURE_FREQUENCY + TEMPERATURE_OFFSET,
+          z * TEMPERATURE_FREQUENCY + TEMPERATURE_OFFSET,
+          CLIMATE_OCTAVES) *
+          CLIMATE_SCALE,
+      -1.0,
+      1.0);
+}
+
+double ChunkGenerator::humidityAt(int x, int z) const
+{
+  return std::clamp(
+      perlin.normalizedOctave2D(
+          x * HUMIDITY_FREQUENCY + HUMIDITY_OFFSET,
+          z * HUMIDITY_FREQUENCY + HUMIDITY_OFFSET,
+          CLIMATE_OCTAVES) *
+          CLIMATE_SCALE,
+      -1.0,
+      1.0);
+}
+
+static double jungleWeightFrom(double temperature, double humidity)
+{
+  return smoothstep(JUNGLE_TEMPERATURE_LOW, JUNGLE_TEMPERATURE_HIGH, temperature) *
+         smoothstep(JUNGLE_HUMIDITY_LOW, JUNGLE_HUMIDITY_HIGH, humidity);
+}
+
+double ChunkGenerator::jungleWeightAt(int x, int z) const
+{
+  const double temperature = temperatureAt(x, z);
+
+  if (temperature <= JUNGLE_TEMPERATURE_LOW)
+    return 0.0;
+
+  return jungleWeightFrom(temperature, humidityAt(x, z));
+}
+
+Climate ChunkGenerator::getClimate(int x, int z) const
+{
+  const double temperature = temperatureAt(x, z);
+  const double humidity = humidityAt(x, z);
+
+  return {
+      .temperature = temperature,
+      .humidity = humidity,
+      .jungleWeight = jungleWeightFrom(temperature, humidity),
+  };
 }
 
 double ChunkGenerator::surfaceHeight(int x, int z, double base, const Gradient &gradient) const

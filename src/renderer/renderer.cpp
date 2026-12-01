@@ -1075,6 +1075,8 @@ void Renderer::drawGUI()
 	ImGui::Text("Chunks loaded: %zu", chunkMeshesAllocations.size());
 	ImGui::Text("Mesh queue size: %u", meshQueueSize);
 	ImGui::Text("Triangles: %u", totalIndices / 3);
+	ImGui::Text("Biome: %s", biomeName(biomeOf(viewerClimate)));
+	ImGui::Text("Temperature: %.2f  Humidity: %.2f  Jungle: %.2f", viewerClimate.temperature, viewerClimate.humidity, viewerClimate.jungleWeight);
 
 	constexpr double MIB = 1024.0 * 1024.0;
 	ImGui::Text("Vertex memory: %.1f / %.0f MiB, %.0f%% (largest free %.1f MiB)", meshMemoryStats.vertexUsed / MIB, VERTEX_BUFFER_SIZE / MIB, 100.0 * meshMemoryStats.vertexUsed / VERTEX_BUFFER_SIZE, meshMemoryStats.vertexLargestFree / MIB);

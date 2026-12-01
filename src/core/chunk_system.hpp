@@ -74,6 +74,9 @@ private:
   WaterFlow waterFlow;
   std::chrono::steady_clock::time_point nextFlowStep;
   std::atomic<bool> viewerInWater = false;
+  std::atomic<double> viewerTemperature = 0.0;
+  std::atomic<double> viewerHumidity = 0.0;
+  std::atomic<double> viewerJungleWeight = 0.0;
   std::mutex statsMutex;
   MeshMemoryStats meshMemoryStats;
 
@@ -90,6 +93,7 @@ private:
   void remeshDirty(const std::unordered_set<glm::ivec3> &dirtyChunks);
   void stepWaterFlow();
   void updateViewerInWater(const glm::vec3 &position);
+  void updateViewerClimate(const glm::vec3 &position);
   void remeshChunk(Chunk &chunk, bool fade);
   void deferRemesh(const glm::ivec3 &pos, bool fade);
   void retryDeferredRemeshes();
@@ -130,6 +134,15 @@ public:
 
   MeshMemoryStats getMeshMemoryStats();
   bool isViewerInWater() const { return viewerInWater.load(std::memory_order_relaxed); }
+
+  Climate getViewerClimate() const
+  {
+    return {
+        .temperature = viewerTemperature.load(std::memory_order_relaxed),
+        .humidity = viewerHumidity.load(std::memory_order_relaxed),
+        .jungleWeight = viewerJungleWeight.load(std::memory_order_relaxed),
+    };
+  }
 };
 
 #endif // CHUNK_SYSTEM_HPP

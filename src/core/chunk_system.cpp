@@ -334,6 +334,17 @@ void ChunkSystem::updateViewerInWater(const glm::vec3 &position)
   viewerInWater.store(voxel && voxel->type == BLOCK_WATER, std::memory_order_relaxed);
 }
 
+void ChunkSystem::updateViewerClimate(const glm::vec3 &position)
+{
+  const Climate climate = world.getGenerator().getClimate(
+      static_cast<int>(std::floor(position.x / VOXEL_SIZE)),
+      static_cast<int>(std::floor(position.z / VOXEL_SIZE)));
+
+  viewerTemperature.store(climate.temperature, std::memory_order_relaxed);
+  viewerHumidity.store(climate.humidity, std::memory_order_relaxed);
+  viewerJungleWeight.store(climate.jungleWeight, std::memory_order_relaxed);
+}
+
 MeshMemoryStats ChunkSystem::getMeshMemoryStats()
 {
   std::lock_guard lock(statsMutex);
@@ -380,6 +391,7 @@ void ChunkSystem::update()
   requestMissingCells(desiredCells, viewer);
   flushUploads();
   updateViewerInWater(position);
+  updateViewerClimate(position);
 
   std::lock_guard lock(statsMutex);
   meshMemoryStats = meshAllocator.getStats();

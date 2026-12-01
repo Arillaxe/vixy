@@ -109,6 +109,7 @@ public:
       chunkSystem.setViewerPosition(camera.position);
       renderer.setMeshMemoryStats(chunkSystem.getMeshMemoryStats());
       renderer.setUnderwater(chunkSystem.isViewerInWater());
+      renderer.setViewerClimate(chunkSystem.getViewerClimate());
       gameplay();
       renderer.render();
     }
