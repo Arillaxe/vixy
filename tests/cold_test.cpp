@@ -387,7 +387,7 @@ TEST_CASE("heightfield cells flag snow columns like generateChunk and draw them 
   CHECK(checkedMesh);
 }
 
-TEST_CASE("no trees grow on snow columns and oak forests thin out in the cold")
+TEST_CASE("only spruces grow on snow columns and oak forests give way to spruces in the cold")
 {
   ChunkGenerator generator(WORLD_SEED);
   int x = 0;
@@ -401,8 +401,8 @@ TEST_CASE("no trees grow on snow columns and oak forests thin out in the cold")
     {
       for (const Tree &tree : generator.getTrees(chunkX, chunkZ))
       {
-        CHECK(!generator.isSnowColumn(tree.x, tree.z));
-        CHECK(tree.type == TREE_OAK);
+        CHECK((tree.type == TREE_SPRUCE || !generator.isSnowColumn(tree.x, tree.z)));
+        CHECK((tree.type == TREE_SPRUCE || tree.type == TREE_OAK));
       }
     }
   }

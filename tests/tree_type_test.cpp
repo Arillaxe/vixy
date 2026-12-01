@@ -14,7 +14,7 @@ TEST_CASE("tree margin covers every canopy radius")
     CHECK(shape.canopyRadius <= TREE_MAX_CANOPY_RADIUS);
 }
 
-TEST_CASE("generated trees are oak with the oak radius")
+TEST_CASE("generated trees are oak with the oak radius, or spruce in the cold")
 {
   ChunkGenerator generator(1234);
   size_t count = 0;
@@ -25,6 +25,9 @@ TEST_CASE("generated trees are oak with the oak radius")
     {
       for (const Tree &tree : generator.getTrees(chunkX, chunkZ))
       {
+        if (tree.type == TREE_SPRUCE)
+          continue;
+
         CHECK(tree.type == TREE_OAK);
         CHECK(tree.canopyRadius == TREE_CANOPY_RADIUS);
         CHECK(tree.top() == tree.trunkTop() + TREE_CANOPY_RADIUS);

@@ -584,6 +584,26 @@ ChunkMesh generateHeightfieldMesh(const HeightfieldCell &cell, int step, glm::iv
       continue;
     }
 
+    if (tree.type == TREE_SPRUCE && clusterCells == 1)
+    {
+      const int leafBottom = tree.leafBottom() + lift;
+      const int tip = tree.top() + 1 + lift;
+      const int middle = leafBottom + (tip - leafBottom) / 2;
+      const int upperRadius = (tree.canopyRadius + 1) / 2;
+      TreeBox lower{localX - tree.canopyRadius, localZ - tree.canopyRadius, localX + tree.canopyRadius + trunkWidth, localZ + tree.canopyRadius + trunkWidth, leafBottom, middle};
+      TreeBox upper{localX - upperRadius, localZ - upperRadius, localX + upperRadius + trunkWidth, localZ + upperRadius + trunkWidth, middle, tip};
+      TreeBox trunk{localX, localZ, localX + trunkWidth, localZ + trunkWidth, tree.y + lift, leafBottom};
+
+      if (clampBox(lower, size))
+        pushTreeBox(builder, lower, leafTexture, true, LEAF_UNDERSIDE_AO, AO_OPEN);
+      if (clampBox(upper, size))
+        pushTreeBox(builder, upper, leafTexture, true, TREE_CANOPY_SHADE_AO, AO_OPEN);
+      if (clampBox(trunk, size))
+        pushTreeBox(builder, trunk, trunkTexture, false, TREE_GROUND_AO, TREE_CANOPY_SHADE_AO);
+
+      continue;
+    }
+
     const TreeBox canopy{
         .minX = localX - tree.canopyRadius,
         .minZ = localZ - tree.canopyRadius,
