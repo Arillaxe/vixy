@@ -101,8 +101,8 @@ namespace
   constexpr double FOREST_EDGE_HIGH = 0.3;
 
   static_assert(TREE_JITTER > 0);
-  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED >= TREE_CANOPY_RADIUS * TREE_CANOPY_RADIUS);
-  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED + TREE_CANOPY_RADIUS_SQUARED_RANGE - 1 < (TREE_CANOPY_RADIUS + 1) * (TREE_CANOPY_RADIUS + 1));
+  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED >= TREE_SHAPES[TREE_OAK].canopyRadius * TREE_SHAPES[TREE_OAK].canopyRadius);
+  static_assert(TREE_MIN_CANOPY_RADIUS_SQUARED + TREE_CANOPY_RADIUS_SQUARED_RANGE - 1 < (TREE_SHAPES[TREE_OAK].canopyRadius + 1) * (TREE_SHAPES[TREE_OAK].canopyRadius + 1));
 
   struct SplinePoint
   {
@@ -365,7 +365,7 @@ BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
     return BLOCK_AIR;
 
   if (dx == 0 && dz == 0 && y <= tree.trunkTop())
-    return BLOCK_OAK_LOG;
+    return tree.shape().log;
 
   const int dy = y - tree.trunkTop();
   const int distanceSquared = dx * dx + dy * dy + dz * dz;
@@ -377,7 +377,7 @@ BlockType getTreeBlock(const Tree &tree, int x, int y, int z)
       (hashCell(dx * 16 + dy, dz, tree.seed) & 3u) == 0)
     return BLOCK_AIR;
 
-  return BLOCK_OAK_LEAVES;
+  return tree.shape().leaves;
 }
 
 void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
@@ -387,11 +387,11 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
   const glm::ivec3 origin = chunk.pos * CHUNK_SIZE;
   const int cellVolume = step * step * step;
 
-  auto write = [&chunk, step](const glm::ivec3 &local, BlockType type)
+  auto write = [&chunk, step](const glm::ivec3 &local, BlockType type, const TreeShape &shape)
   {
     Voxel &voxel = chunk.getVoxel(local.x, local.y, local.z);
-    const BlockType winner = step == 1 ? BLOCK_OAK_LOG : BLOCK_OAK_LEAVES;
-    const BlockType loser = step == 1 ? BLOCK_OAK_LEAVES : BLOCK_OAK_LOG;
+    const BlockType winner = step == 1 ? shape.log : shape.leaves;
+    const BlockType loser = step == 1 ? shape.leaves : shape.log;
 
     if (voxel.type == BLOCK_AIR)
       ++chunk.voxelCount;
@@ -410,8 +410,8 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
 
   for (const Tree &tree : trees)
   {
-    const glm::ivec3 low = {tree.x - TREE_CANOPY_RADIUS, tree.y, tree.z - TREE_CANOPY_RADIUS};
-    const glm::ivec3 high = {tree.x + TREE_CANOPY_RADIUS, tree.top(), tree.z + TREE_CANOPY_RADIUS};
+    const glm::ivec3 low = {tree.x - tree.canopyRadius, tree.y, tree.z - tree.canopyRadius};
+    const glm::ivec3 high = {tree.x + tree.canopyRadius, tree.top(), tree.z + tree.canopyRadius};
     const glm::ivec3 firstCell = {floorDiv(low.x, step), floorDiv(low.y, step), floorDiv(low.z, step)};
     const glm::ivec3 cellCount = glm::ivec3(floorDiv(high.x, step), floorDiv(high.y, step), floorDiv(high.z, step)) - firstCell + 1;
 
@@ -437,7 +437,7 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
 
           glm::ivec2 &count = counts[cellIndex({floorDiv(x, step), floorDiv(y, step), floorDiv(z, step)})];
 
-          if (type == BLOCK_OAK_LEAVES)
+          if (type == tree.shape().leaves)
             ++count.x;
           else
             ++count.y;
@@ -472,9 +472,9 @@ void placeTrees(Chunk &chunk, const std::vector<Tree> &trees, int step)
           const glm::ivec2 &count = counts[index];
 
           if (covered(count.x) || (!anyLeaves && index == densest && count.x > 0))
-            write(local, BLOCK_OAK_LEAVES);
+            write(local, tree.shape().leaves, tree.shape());
           else if (covered(count.y))
-            write(local, BLOCK_OAK_LOG);
+            write(local, tree.shape().log, tree.shape());
         }
       }
     }
@@ -948,6 +948,8 @@ std::optional<Tree> ChunkGenerator::getTreeInCell(int cellX, int cellZ, HeightSa
       .trunkHeight = TREE_MIN_TRUNK_HEIGHT + static_cast<int>(shape % TREE_TRUNK_HEIGHT_RANGE),
       .canopyRadiusSquared = TREE_MIN_CANOPY_RADIUS_SQUARED + static_cast<int>((shape >> 8) % TREE_CANOPY_RADIUS_SQUARED_RANGE),
       .seed = shape,
+      .type = TREE_OAK,
+      .canopyRadius = TREE_SHAPES[TREE_OAK].canopyRadius,
   };
 }
 
@@ -990,7 +992,7 @@ std::vector<Tree> ChunkGenerator::collectTrees(int minX, int minZ, int size, int
 
 std::vector<Tree> ChunkGenerator::getTrees(int chunkX, int chunkZ) const
 {
-  return collectTrees(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, CHUNK_SIZE, TREE_CANOPY_RADIUS);
+  return collectTrees(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, CHUNK_SIZE, TREE_MAX_CANOPY_RADIUS);
 }
 
 std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step) const
@@ -1000,7 +1002,7 @@ std::vector<Tree> ChunkGenerator::getCoarseTrees(int cellX, int cellZ, int step)
 
   const int size = CHUNK_SIZE * step;
 
-  return collectTrees(cellX * size, cellZ * size, size, TREE_CANOPY_RADIUS);
+  return collectTrees(cellX * size, cellZ * size, size, TREE_MAX_CANOPY_RADIUS);
 }
 
 std::vector<int> ChunkGenerator::getRenderChunksYs(const Heightmap &heightmap, const std::vector<Tree> &trees, int step) const

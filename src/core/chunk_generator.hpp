@@ -62,6 +62,35 @@ constexpr int TREE_CANOPY_RADIUS = 2;
 constexpr int TREE_MAX_COARSE_STEP = 4;
 constexpr int TREE_COARSE_COVERAGE_DIVISOR = 4;
 
+enum TreeType : uint8_t
+{
+  TREE_OAK = 0,
+  TREE_TYPE_COUNT
+};
+
+struct TreeShape
+{
+  int canopyRadius;
+  BlockType log;
+  BlockType leaves;
+};
+
+constexpr std::array<TreeShape, TREE_TYPE_COUNT> TREE_SHAPES = {{
+    {TREE_CANOPY_RADIUS, BLOCK_OAK_LOG, BLOCK_OAK_LEAVES},
+}};
+
+constexpr int maxTreeCanopyRadius()
+{
+  int radius = 0;
+
+  for (const TreeShape &shape : TREE_SHAPES)
+    radius = shape.canopyRadius > radius ? shape.canopyRadius : radius;
+
+  return radius;
+}
+
+constexpr int TREE_MAX_CANOPY_RADIUS = maxTreeCanopyRadius();
+
 struct Tree
 {
   int x;
@@ -70,11 +99,14 @@ struct Tree
   int trunkHeight;
   int canopyRadiusSquared;
   uint32_t seed;
+  TreeType type = TREE_OAK;
+  int canopyRadius = TREE_CANOPY_RADIUS;
 
   bool operator==(const Tree &other) const = default;
 
   int trunkTop() const { return y + trunkHeight - 1; }
-  int top() const { return trunkTop() + TREE_CANOPY_RADIUS; }
+  int top() const { return trunkTop() + canopyRadius; }
+  const TreeShape &shape() const { return TREE_SHAPES[type]; }
 };
 
 struct HeightfieldCell
