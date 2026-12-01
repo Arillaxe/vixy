@@ -37,6 +37,9 @@ bool WaterFlow::canFill(World &world, const glm::ivec3 &voxel)
   if (isWater(world, voxel + UP))
     return true;
 
+  if (voxel.y == WATER_LEVEL - 1 && isWater(world, voxel + DOWN))
+    return true;
+
   for (const glm::ivec3 &offset : SIDE_OFFSETS)
   {
     if (isWater(world, voxel + offset))

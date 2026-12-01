@@ -25,6 +25,7 @@ enum BlockTexture : uint32_t
   BLOCK_TEXTURE_SPRUCE_LOG = 16,
   BLOCK_TEXTURE_SPRUCE_LOG_TOP = 17,
   BLOCK_TEXTURE_SPRUCE_LEAVES = 18,
+  BLOCK_TEXTURE_ICE = 19,
   BLOCK_TEXTURE_COUNT
 };
 
@@ -48,6 +49,7 @@ constexpr std::array<const char *, BLOCK_TEXTURE_COUNT> BLOCK_TEXTURE_PATHS = {
     "textures/spruce log.png",
     "textures/spruce log top.png",
     "textures/spruce leaves.png",
+    "textures/ice.png",
 };
 
 enum BlockType : uint32_t
@@ -66,6 +68,7 @@ enum BlockType : uint32_t
   BLOCK_SNOW = 11,
   BLOCK_SPRUCE_LOG = 12,
   BLOCK_SPRUCE_LEAVES = 13,
+  BLOCK_ICE = 14,
   BLOCK_TYPE_COUNT
 };
 
@@ -94,6 +97,7 @@ constexpr std::array<BlockFaceTextures, BLOCK_TYPE_COUNT> BLOCK_FACE_TEXTURES = 
     {BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_SNOW, BLOCK_TEXTURE_DIRT},
     {BLOCK_TEXTURE_SPRUCE_LOG_TOP, BLOCK_TEXTURE_SPRUCE_LOG_TOP, BLOCK_TEXTURE_SPRUCE_LOG, BLOCK_TEXTURE_SPRUCE_LOG},
     {BLOCK_TEXTURE_SPRUCE_LEAVES, BLOCK_TEXTURE_SPRUCE_LEAVES, BLOCK_TEXTURE_SPRUCE_LEAVES, BLOCK_TEXTURE_SPRUCE_LEAVES},
+    {BLOCK_TEXTURE_ICE, BLOCK_TEXTURE_ICE, BLOCK_TEXTURE_ICE, BLOCK_TEXTURE_ICE},
 }};
 
 constexpr bool isLeafBlock(uint32_t type)
@@ -108,7 +112,7 @@ constexpr bool isLogBlock(uint32_t type)
 
 constexpr bool isOpaqueBlock(uint32_t type)
 {
-  return type != BLOCK_AIR && !isLeafBlock(type) && type != BLOCK_WATER;
+  return type != BLOCK_AIR && !isLeafBlock(type) && type != BLOCK_WATER && type != BLOCK_ICE;
 }
 
 constexpr bool isTerrainBlock(uint32_t type)
@@ -119,6 +123,11 @@ constexpr bool isTerrainBlock(uint32_t type)
 constexpr bool isSolidBlock(uint32_t type)
 {
   return type != BLOCK_AIR && type != BLOCK_WATER;
+}
+
+constexpr bool isAoOccluderBlock(uint32_t type)
+{
+  return isSolidBlock(type) && type != BLOCK_ICE;
 }
 
 constexpr bool isCutoutTexture(uint32_t texture)

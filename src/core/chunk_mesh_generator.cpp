@@ -151,7 +151,7 @@ void ChunkMeshGenerator::buildOccluders(Chunk &chunk, const ChunkBorders &border
 
       for (int z = 0; z < CHUNK_SIZE; z++)
       {
-        if (isSolidBlock(chunk.getVoxel(x, y, z).type))
+        if (isAoOccluderBlock(chunk.getVoxel(x, y, z).type))
           row |= 1u << (z + 1);
       }
     }
@@ -298,11 +298,14 @@ ChunkBorders ChunkMeshGenerator::getWorldBorders(const Chunk &chunk)
         if (type == BLOCK_AIR)
           continue;
 
-        if (isSolidBlock(type))
+        if (isAoOccluderBlock(type))
           borders.setOccluder(x, y, z);
 
         if (faceNeighbor && isOpaqueBlock(type))
           setBorderFace(borders.faces, dx, dy, dz, x, y, z);
+
+        if (faceNeighbor && type == BLOCK_ICE)
+          setBorderFace(borders.ice, dx, dy, dz, x, y, z);
       }
     }
   }
@@ -580,7 +583,7 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
 
     for (uint32_t material = BLOCK_AIR + 1; material < BLOCK_TYPE_COUNT; material++)
     {
-      if (material == BLOCK_WATER)
+      if (material == BLOCK_WATER || material == BLOCK_ICE)
         continue;
 
       BinaryGrid axisFaces = getAxisFaces(occupancy[material].*plane, solid.*plane, axisDirection == AxisDirection::Positive);
@@ -614,6 +617,37 @@ ChunkMesh ChunkMeshGenerator::getChunkMesh(Chunk &chunk, const ChunkBorders &bor
   }
 
   mesh.waterIndexCount = static_cast<uint32_t>(mesh.indices.size() - firstWaterIndex);
+
+  const size_t firstIceIndex = mesh.indices.size();
+  BinaryGrids iceCull = solid;
+
+  for (int i = 0; i < PADDED_CHUNK_SIZE; i++)
+  {
+    for (int j = 0; j < PADDED_CHUNK_SIZE; j++)
+    {
+      iceCull.xy[i][j] |= occupancy[BLOCK_ICE].xy[i][j];
+      iceCull.xz[i][j] |= occupancy[BLOCK_ICE].xz[i][j];
+      iceCull.yz[i][j] |= occupancy[BLOCK_ICE].yz[i][j];
+    }
+  }
+
+  applyBorders(iceCull, borders.ice);
+
+  for (uint32_t face = 0; face < CHUNK_FACE_COUNT; face++)
+  {
+    const auto [axis, axisDirection] = faceOrder[face];
+
+    BinaryGrid BinaryGrids::*plane = (axis == Axis::X)   ? &BinaryGrids::yz
+                                     : (axis == Axis::Y) ? &BinaryGrids::xz
+                                                         : &BinaryGrids::xy;
+
+    BinaryGrid axisFaces = getAxisFaces(occupancy[BLOCK_ICE].*plane, iceCull.*plane, axisDirection == AxisDirection::Positive);
+    BinaryGrid axisFacesSwizzled = swizzleFaces(axisFaces);
+
+    greedyMeshFaces(axisFacesSwizzled, axis, axisDirection, mesh.vertices, mesh.indices, BLOCK_ICE, true);
+  }
+
+  mesh.iceIndexCount = static_cast<uint32_t>(mesh.indices.size() - firstIceIndex);
 
   return mesh;
 }

@@ -47,6 +47,7 @@ struct ChunkBorders
 {
   std::array<BorderFace, CHUNK_FACE_COUNT> faces{};
   std::array<BorderFace, CHUNK_FACE_COUNT> filled{};
+  std::array<BorderFace, CHUNK_FACE_COUNT> ice{};
   PaddedGrid occluders{};
 
   void setOccluder(int x, int y, int z) { occluders[paddedIndex(x, y)] |= 1u << (z + 1); }

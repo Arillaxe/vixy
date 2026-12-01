@@ -50,6 +50,7 @@ struct ChunkMesh
   std::vector<uint32_t> indices;
   std::array<uint32_t, CHUNK_FACE_COUNT> faceIndexCounts{};
   uint32_t waterIndexCount = 0;
+  uint32_t iceIndexCount = 0;
   float minY = 0.0f;
   float maxY = 0.0f;
 };

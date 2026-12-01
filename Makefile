@@ -102,7 +102,7 @@ endef
 $(foreach s,$(TEST_SRCS),$(eval $(call TEST_COMPILE_RULE,$s)))
 
 slang.spv: shaders/shader.slang
-	$(SLANGC) $< -target spirv -profile spirv_1_4 -capability nonuniformqualifier -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry entityVertMain -entry fragMain -entry waterVertMain -entry waterFragMain -entry shadowVertMain -entry shadowFragMain -entry skyVertMain -entry skyFragMain -entry cloudFragMain -o $@
+	$(SLANGC) $< -target spirv -profile spirv_1_4 -capability nonuniformqualifier -emit-spirv-directly -fvk-use-entrypoint-name -entry vertMain -entry entityVertMain -entry fragMain -entry waterVertMain -entry waterFragMain -entry iceVertMain -entry iceFragMain -entry shadowVertMain -entry shadowFragMain -entry skyVertMain -entry skyFragMain -entry cloudFragMain -o $@
 
 cull.spv: shaders/cull.slang
 	$(SLANGC) $< -target spirv -profile spirv_1_4 -emit-spirv-directly -fvk-use-entrypoint-name -entry cullMain -o $@

@@ -519,8 +519,7 @@ VSOutput vertMain(ChunkVSInput input) {
     return output;
 }
 
-[shader("vertex")]
-WaterVSOutput waterVertMain(ChunkVSInput input) {
+WaterVSOutput translucentVertex(ChunkVSInput input) {
     WaterVSOutput output;
     ChunkSurface surface = decodeChunk(input);
 
@@ -532,6 +531,16 @@ WaterVSOutput waterVertMain(ChunkVSInput input) {
     output.dither = input.dither;
 
     return output;
+}
+
+[shader("vertex")]
+WaterVSOutput waterVertMain(ChunkVSInput input) {
+    return translucentVertex(input);
+}
+
+[shader("vertex")]
+WaterVSOutput iceVertMain(ChunkVSInput input) {
+    return translucentVertex(input);
 }
 
 [shader("vertex")]
@@ -676,6 +685,31 @@ float4 waterFragMain(WaterVSOutput vertIn) : SV_Target {
     float3 fogged = lerp(color, ubo.fogColor, fogAt(vertIn.worldPos));
 
     return float4(applyCloudFog(fogged, length(vertIn.worldPos - ubo.cameraPosition)), alpha);
+}
+
+[shader("fragment")]
+float4 iceFragMain(WaterVSOutput vertIn) : SV_Target {
+    if (!ditherVisible(vertIn.pos.xy, vertIn.dither))
+        discard;
+
+    Sampler2DArray tex = textures[NonUniformResourceIndex(vertIn.textureId & TEXTURE_MASK)];
+    float3 uv = float3(vertIn.fragTexCoord, 0.0);
+    float4 texel = tex.Sample(uv);
+    float detailFade = detailFadeAt(vertIn.worldPos);
+
+    if (detailFade > 0.0)
+        texel = lerp(texel, tex.SampleLevel(uv, MAX_MIP_LEVEL), detailFade);
+
+    float3 toCamera = normalize(ubo.cameraPosition - vertIn.worldPos);
+    float3 normal = vertIn.faceNormal;
+
+    if (dot(normal, toCamera) < 0.0)
+        normal = -normal;
+
+    float3 lit = texel.rgb * lighting(vertIn.worldPos, normal, normal, 1.0);
+    float3 fogged = lerp(lit, ubo.fogColor, fogAt(vertIn.worldPos));
+
+    return float4(applyCloudFog(fogged, length(vertIn.worldPos - ubo.cameraPosition)), texel.a);
 }
 
 [shader("vertex")]
